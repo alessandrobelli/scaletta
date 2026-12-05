@@ -9,6 +9,10 @@
 #include <QUrl>
 #include <QWindow>
 #include <QFile>
+#include <QKeySequence>
+#include <QMouseEvent>
+#include <QQuickWindow>
+#include <QTimer>
 
 #include "backend.h"
 #include "cli.h"
@@ -23,16 +27,17 @@ int main(int argc, char *argv[]) {
         return *exitCode;
 
     QApplication app(argc, argv);
-    app.setApplicationName(QStringLiteral("omawrite"));
-    app.setDesktopFileName(QStringLiteral("omawrite"));
-    app.setWindowIcon(QIcon::fromTheme(QStringLiteral("omawrite")));
+    app.setApplicationName(QStringLiteral("scaletta"));
+    app.setDesktopFileName(QStringLiteral("scaletta"));
+    app.setWindowIcon(QIcon::fromTheme(QStringLiteral("scaletta")));
 
     QFontDatabase::addApplicationFont(QStringLiteral(":/fonts/IBMPlexMono-Regular.ttf"));
     QFontDatabase::addApplicationFont(QStringLiteral(":/fonts/IBMPlexMono-Italic.ttf"));
     QFontDatabase::addApplicationFont(QStringLiteral(":/fonts/IBMPlexMono-Bold.ttf"));
     QFontDatabase::addApplicationFont(QStringLiteral(":/fonts/IBMPlexMono-BoldItalic.ttf"));
-    app.setOrganizationName(QStringLiteral("Omacom"));
-    app.setOrganizationDomain(QStringLiteral("omacom.io"));
+    // Its own settings and drafts, so it runs beside Omawrite without
+    // either one touching the other's.
+    app.setOrganizationName(QStringLiteral("Scaletta"));
 
     QQuickStyle::setStyle(QStringLiteral("Material"));
 
@@ -93,7 +98,7 @@ int main(int argc, char *argv[]) {
 
     engine.load(QUrl(QStringLiteral("qrc:/Main.qml")));
     if (engine.rootObjects().isEmpty()) {
-        qCritical() << "Could not load the Omawrite interface; resource available:"
+        qCritical() << "Could not load the Scaletta interface; resource available:"
                     << QFile::exists(QStringLiteral(":/Main.qml"));
         return -1;
     }
@@ -104,9 +109,9 @@ int main(int argc, char *argv[]) {
     // last time; without one, the tab that was showing opens again. A
     // recovered draft keeps the window, and the tab follows whatever it shows.
     Vault &vault = *backend.vault();
-    if (qEnvironmentVariableIsSet("OMAWRITE_NEW_WINDOW")) {
+    if (qEnvironmentVariableIsSet("SCALETTA_NEW_WINDOW")) {
         // Its own children are not new windows of this one.
-        qunsetenv("OMAWRITE_NEW_WINDOW");
+        qunsetenv("SCALETTA_NEW_WINDOW");
         vault.forgetTabs();
     }
     const QStringList args = app.arguments();
@@ -117,6 +122,61 @@ int main(int argc, char *argv[]) {
     vault.openTab(Vault::pathForUrl(backend.fileUrl()));
     if (backend.fileUrl().isLocalFile())
         vault.noteOpened(Vault::pathForUrl(backend.fileUrl()));
+
+    // `omarchy agent look app` runs the app offscreen with these set, to see
+    // the window without a display: size it to OMARCHY_LOOK_SIZE when given,
+    // press the keys in OMARCHY_LOOK_KEYS through the window's Shortcuts,
+    // save it once it has settled, and quit. SCALETTA_LOOK_POINTER adds what
+    // keys cannot reach here, where much only shows when pointed at: steps
+    // such as "move:640,50 click:640,50", taken in order after the keys.
+    if (const QString shot = qEnvironmentVariable("OMARCHY_LOOK_SCREENSHOT"); !shot.isEmpty()) {
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst());
+        const QStringList size = qEnvironmentVariable("OMARCHY_LOOK_SIZE").split(QLatin1Char('x'));
+        if (window && size.size() == 2)
+            window->resize(size[0].toInt(), size[1].toInt());
+        const QStringList keys = qEnvironmentVariable("OMARCHY_LOOK_KEYS").split(QLatin1Char(' '), Qt::SkipEmptyParts);
+        int at = 800;
+        for (const QString &name : keys) {
+            QTimer::singleShot(at, &app, [&engine, key = QKeySequence(name)] {
+                for (QObject *shortcut : engine.rootObjects().constFirst()->findChildren<QObject *>()) {
+                    if (qstrcmp(shortcut->metaObject()->className(), "QQuickShortcut") == 0
+                        && shortcut->property("enabled").toBool()
+                        && QKeySequence(shortcut->property("sequence").toString()) == key) {
+                        QMetaObject::invokeMethod(shortcut, "activated");
+                        break;
+                    }
+                }
+            });
+            at += 300;
+        }
+        const QStringList steps = qEnvironmentVariable("SCALETTA_LOOK_POINTER").split(QLatin1Char(' '), Qt::SkipEmptyParts);
+        for (const QString &step : steps) {
+            const QStringList point = step.section(QLatin1Char(':'), 1).split(QLatin1Char(','));
+            if (!window || point.size() != 2)
+                continue;
+            const QPointF position(point[0].toDouble(), point[1].toDouble());
+            const bool click = step.startsWith(QLatin1String("click"));
+            QTimer::singleShot(at, &app, [window, position, click] {
+                const QPointF global = window->mapToGlobal(position);
+                QMouseEvent move(QEvent::MouseMove, position, global, Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+                QCoreApplication::sendEvent(window, &move);
+                if (!click)
+                    return;
+                QMouseEvent press(QEvent::MouseButtonPress, position, global, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+                QCoreApplication::sendEvent(window, &press);
+                QMouseEvent release(QEvent::MouseButtonRelease, position, global, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+                QCoreApplication::sendEvent(window, &release);
+            });
+            at += 300;
+        }
+        const int delay = qEnvironmentVariableIsSet("OMARCHY_LOOK_DELAY_MS")
+            ? qEnvironmentVariableIntValue("OMARCHY_LOOK_DELAY_MS") : 1500;
+        QTimer::singleShot(at + delay, &app, [window, shot] {
+            if (window)
+                window->grabWindow().save(shot);
+            QCoreApplication::quit();
+        });
+    }
 
     return app.exec();
 }

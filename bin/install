@@ -1,0 +1,26 @@
+#!/bin/bash
+set -euo pipefail
+
+# Builds Scaletta and installs it for this user only, under ~/.local, so it
+# needs no sudo and sits beside Omawrite without replacing it. Arguments:
+# --uninstall removes what this installed.
+root="$(cd "$(dirname "$0")/.." && pwd)"
+prefix="${XDG_DATA_HOME:-$HOME/.local/share}"
+binary="$HOME/.local/bin/scaletta"
+desktop="$prefix/applications/scaletta.desktop"
+icon="$prefix/icons/hicolor/scalable/apps/scaletta.svg"
+
+if [[ ${1:-} == --uninstall ]]; then
+  rm -f "$binary" "$desktop" "$icon"
+  echo "Removed Scaletta from ~/.local. Your settings and notes are untouched."
+  exit 0
+fi
+
+"$root/bin/build"
+install -Dm755 "$root/build/scaletta" "$binary"
+install -Dm644 "$root/pkgbuild/scaletta.svg" "$icon"
+install -Dm644 "$root/pkgbuild/scaletta.desktop" "$desktop"
+# The launcher may not have ~/.local/bin on its PATH.
+sed -i "s|^Exec=scaletta|Exec=$binary|" "$desktop"
+command -v update-desktop-database >/dev/null && update-desktop-database "$prefix/applications" >/dev/null 2>&1 || true
+echo "Installed: $binary"

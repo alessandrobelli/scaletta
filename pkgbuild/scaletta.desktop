@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Scaletta
+GenericName=Story Writing
+GenericName[it]=Scrittura di storie
+Comment=Plain writing, with a story structure to place each piece on
+Comment[it]=Scrittura semplice, con una struttura narrativa su cui collocare ogni pezzo
+Exec=scaletta %f
+Icon=scaletta
+Terminal=false
+Categories=Office;WordProcessor;TextEditor;
+MimeType=text/markdown;text/x-markdown;text/plain;
+Keywords=markdown;write;notes;story;structure;quest;game;outline;
+StartupWMClass=scaletta

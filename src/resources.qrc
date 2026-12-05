@@ -9,6 +9,14 @@
         <file alias="ExternalChangeDialog.qml">ExternalChangeDialog.qml</file>
         <file alias="FontPicker.qml">FontPicker.qml</file>
         <file alias="NoteSwitcher.qml">NoteSwitcher.qml</file>
+        <file alias="WordButton.qml">WordButton.qml</file>
+        <file alias="HoverTip.qml">HoverTip.qml</file>
+        <file alias="StepsMark.qml">StepsMark.qml</file>
+        <file alias="StructureStrip.qml">StructureStrip.qml</file>
+        <file alias="StructurePicker.qml">StructurePicker.qml</file>
+        <file alias="PieceHeader.qml">PieceHeader.qml</file>
+        <file alias="Dashboard.qml">Dashboard.qml</file>
+        <file alias="SettingsPage.qml">SettingsPage.qml</file>
         <file alias="EditorMutations.js">EditorMutations.js</file>
         <file alias="fonts/IBMPlexMono-Regular.ttf">../fonts/IBMPlexMono-Regular.ttf</file>
         <file alias="fonts/IBMPlexMono-Italic.ttf">../fonts/IBMPlexMono-Italic.ttf</file>

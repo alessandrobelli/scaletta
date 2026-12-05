@@ -12,13 +12,17 @@
 #include <QVariantList>
 #include <memory>
 
+#include "frontmatter.h"
+
 class MarkdownHighlighter;
 class QFont;
 class QTextDocument;
 class QWindow;
 class QLockFile;
 class Vault;
+class Project;
 Q_MOC_INCLUDE("vault.h")
+Q_MOC_INCLUDE("project.h")
 
 class Backend : public QObject {
     Q_OBJECT
@@ -40,6 +44,17 @@ class Backend : public QObject {
     Q_PROPERTY(QStringList availableFonts READ availableFonts CONSTANT)
     // The optional notes folder and its tabs.
     Q_PROPERTY(Vault *vault READ vault CONSTANT)
+    // The writing project in that folder: its structures, pieces and counts.
+    Q_PROPERTY(Project *project READ project CONSTANT)
+    // A piece of the project shows without its frontmatter, which is where
+    // its place in the structure and its ticked checklist items are kept.
+    Q_PROPERTY(bool pieceMode READ pieceMode NOTIFY pieceChanged)
+    // Goes up when the hidden frontmatter changes, for bindings on pieceList().
+    Q_PROPERTY(int pieceRevision READ pieceRevision NOTIFY pieceChanged)
+    // Shows a piece's frontmatter as text, to edit the fields kept there.
+    Q_PROPERTY(bool showFields READ showFields WRITE setShowFields NOTIFY showFieldsChanged)
+    // The colour of the structure strip and of the structure chart.
+    Q_PROPERTY(QString stripColor READ stripColor WRITE setStripColor NOTIFY stripColorChanged)
 
 public:
     explicit Backend(QObject *parent = nullptr);
@@ -47,6 +62,13 @@ public:
 
     void setParentWindow(QWindow *window);
     Vault *vault() const { return m_vault; }
+    Project *project() const { return m_project; }
+    bool pieceMode() const { return m_pieceMode; }
+    int pieceRevision() const { return m_pieceRevision; }
+    bool showFields() const { return m_showFields; }
+    void setShowFields(bool show);
+    QString stripColor() const { return m_stripColor; }
+    void setStripColor(const QString &color);
 
     QUrl fileUrl() const { return m_fileUrl; }
     QString fileName() const;
@@ -119,6 +141,14 @@ public:
     Q_INVOKABLE QVariantMap windowGeometry() const;
     Q_INVOKABLE void saveWindowGeometry(int x, int y, int width, int height, bool maximized);
     Q_INVOKABLE void documentFontChanged();
+    // A list kept in the open piece's hidden frontmatter, such as `beats`
+    // or a checklist's key. Setting one saves the piece at once, so the
+    // strip and the dashboard, which read the files, show it straight away.
+    Q_INVOKABLE QStringList pieceList(const QString &key) const;
+    Q_INVOKABLE void setPieceList(const QString &key, const QStringList &values);
+    // A beat renamed in a structure note takes the pieces placed on it
+    // along. Checked when the note is left, not on every keystroke.
+    Q_INVOKABLE void settleStructureEdit();
 
 public slots:
     // The untitled name follows the language.
@@ -133,6 +163,9 @@ signals:
     void textScaleChanged();
     void themeColorsChanged();
     void editorFontChanged();
+    void pieceChanged();
+    void showFieldsChanged();
+    void stripColorChanged();
     void saveFailed();
     void openDialogRequested();
     void saveDialogRequested(const QUrl &suggestedUrl);
@@ -142,6 +175,16 @@ signals:
 
 private:
     friend class OmawriteTest;
+    friend class PieceTest;
+
+    // Splits a piece into its hidden frontmatter and the text to show, or
+    // shows any other file whole.
+    void loadFileText(const QString &text, const QUrl &url);
+    void setKnownFile(const QByteArray &contents, const QString &text);
+    QString hiddenPrefix() const;
+    QString fullDocumentText() const;
+    void trackStructure();
+    void adoptProjectRewrite();
 
     void loadDocumentText(const QString &text);
     qreal steppedTextZoom(int direction) const;
@@ -218,6 +261,21 @@ private:
     QString m_themeSelectionForeground;
     QString m_editorFont;
     Vault *m_vault = nullptr;
+    Project *m_project = nullptr;
+    bool m_pieceMode = false;
+    bool m_showFields = false;
+    int m_pieceRevision = 0;
+    // The frontmatter of the piece on screen (its body left empty), the
+    // blank lines that followed it, and whether the block was added here.
+    Frontmatter::Parts m_front;
+    QString m_frontGap;
+    bool m_frontAdded = false;
+    // What the file held before the text on screen, as last read or written.
+    QString m_knownPrefix;
+    // The structure note on screen and its beats when it was opened.
+    QString m_structureName;
+    QStringList m_structureBeats;
+    QString m_stripColor;
     QFileSystemWatcher m_themeWatcher;
     QTimer m_themeReloadTimer;
 };

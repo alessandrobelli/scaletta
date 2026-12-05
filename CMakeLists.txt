@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(omawrite LANGUAGES CXX)
+project(scaletta LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -25,8 +25,8 @@ target_link_libraries(omawrite_core PUBLIC
   Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::DBus)
 target_compile_options(omawrite_core PUBLIC -Wall -Wextra)
 
-add_executable(omawrite src/main.cpp src/resources.qrc)
-target_link_libraries(omawrite PRIVATE omawrite_core)
+add_executable(scaletta src/main.cpp src/resources.qrc)
+target_link_libraries(scaletta PRIVATE omawrite_core)
 
 # The tests read the QML they drive straight from src/.
 enable_testing()
@@ -35,4 +35,16 @@ target_link_libraries(omawrite_tests PRIVATE omawrite_core Qt6::Test Qt6::GuiPri
 add_test(NAME omawrite_tests COMMAND omawrite_tests)
 # An empty platform theme keeps tests independent of the host desktop theme.
 set_tests_properties(omawrite_tests PROPERTIES
+  ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QPA_PLATFORMTHEME=")
+
+add_executable(project_tests tests/project_tests.cpp)
+target_link_libraries(project_tests PRIVATE omawrite_core Qt6::Test)
+add_test(NAME project_tests COMMAND project_tests)
+set_tests_properties(project_tests PROPERTIES
+  ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QPA_PLATFORMTHEME=")
+
+add_executable(piece_tests tests/piece_tests.cpp)
+target_link_libraries(piece_tests PRIVATE omawrite_core Qt6::Test)
+add_test(NAME piece_tests COMMAND piece_tests)
+set_tests_properties(piece_tests PROPERTIES
   ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QPA_PLATFORMTHEME=")

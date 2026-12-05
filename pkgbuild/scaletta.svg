@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <title>Scaletta</title>
+  <desc>A small staircase of four steps, a black silhouette climbing from the bottom left to the top right, on a pale tile.</desc>
+  <rect x="48" y="48" width="416" height="416" rx="88" fill="#f4ead2"/>
+  <path d="M112 400V328h72v-72h72v-72h72v-72h72v288z" fill="#111314"/>
+</svg>

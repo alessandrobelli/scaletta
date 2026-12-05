@@ -1,97 +1,128 @@
-# Omawrite
+<p align="center">
+  <img src="pkgbuild/scaletta.svg" width="96" alt="Scaletta: a small staircase of four steps">
+</p>
 
-A dead-simple Markdown writing app built with Qt Quick and C++ that automatically follows system dark/light mode.
+<h1 align="center">Scaletta</h1>
 
-<img width="2948" height="3227" alt="screenshot-2026-06-23_15-24-08" src="https://github.com/user-attachments/assets/4e930c0d-edda-4046-b444-a59eff523329" />
-<img width="2948" height="3227" alt="screenshot-2026-06-23_15-23-23" src="https://github.com/user-attachments/assets/8ced7c26-961b-4ded-b263-84403001a951" />
+<p align="center">
+  A quiet Markdown writing app that knows where each piece of your story sits.<br>
+  For game writers, novelists and anyone who outlines: quests, chapters, scenes, notes.
+</p>
 
+![A quest open in Scaletta, with the story structure as one thin strip above the text](docs/strip.png)
+
+*Scaletta* is the Italian word for a story outline, and for a small staircase.
+
+It is a fork of [Omawrite](https://github.com/omacom/omawrite), the minimal Markdown editor that ships with [Omarchy](https://omarchy.org), and it keeps what makes Omawrite good: one column of text, nothing else on screen, your files as plain Markdown. On top of that it adds the one thing a long story needs, which is a structure to hang the writing on.
+
+## What it does
+
+**1. Plain writing first.** The `Write` tab is Omawrite: a page, a cursor, auto-save, and `Ctrl+O` to jump to any note in your folder.
+
+![The Write tab: a single column of text](docs/write.png)
+
+**2. Structured writing.** Split your story into *parts* and give each part a *structure*: Hero's Journey, Story Circle, Save the Cat, Kishōtenketsu, Three Acts, Narrative Legos, or one you write yourself. The structure shows as a thin strip of segments above the text. The piece you are writing stands taller on its beat. Point at the strip and it names the part, the structure, the beat and the pieces already there; press `move … here` to place the piece.
+
+**3. The same for every kind of piece.** Quests, letters found in the world, chapters, scenes: each kind gets its own tab and its own folder. You decide the kinds.
+
+**4. Checklists under the title.** Things you want to keep an eye on in every piece, such as which senses a scene uses or which ending a quest pushes towards. They are toggles that only show when you point at the title.
+
+**5. A dashboard that builds itself.** How many pieces sit on each beat, how often each checklist item is ticked, how many words each piece has. One number and one chart per panel.
+
+![The dashboard: pieces per beat, checklist counts, words per piece](docs/dashboard.png)
+
+**6. Settings you type in place.** Parts, kinds of piece, checklists, font, size and the colour of the strip, all on one page that looks like a note.
+
+![The settings page](docs/settings.png)
+
+## Your files stay yours
+
+Scaletta has no database and no project file format. Everything is Markdown in a folder you choose, so the same folder still works in Obsidian, in git, or in any editor.
+
+| What | Where it lives |
+| --- | --- |
+| Project settings | `Scaletta.md` in the project folder |
+| A structure | `Structures/<Name>.md`, one `##` heading per beat, the text under it says what belongs there |
+| A piece | any `.md` file in the folder of its kind |
+| Where a piece sits, what is ticked | the piece's own frontmatter |
+
+```markdown
+---
+status: draft
+beats:
+  - Act one / Call
+senses:
+  - sound
+ending:
+  - Leave
+---
+Someone knocks at the door that only opens at low tide.
+```
+
+While you write a piece, its frontmatter is kept out of sight. Scaletta only ever rewrites the lines of the key it sets; every other line of your frontmatter, and all of your text, is saved back byte for byte. Press `fields` next to the title to see and edit the frontmatter as text.
+
+A placement is stored as `Part / Beat name`, so swapping a part's structure never loses anything: pieces that do not match a beat of the new structure wait in the dashed *Unplaced* bin, and come back if you switch back. Renaming a beat, a part or a checklist updates the pieces that use it.
+
+## Built-in structures
+
+| Structure | Beats |
+| --- | --- |
+| Hero's Journey | 12 |
+| Story Circle | 8 |
+| Save the Cat | 15 |
+| Kishōtenketsu | 4 |
+| Three acts | 3 |
+| Narrative Legos | 6 |
+
+Structures are there to consult, never to fill in for you. Press the beat's name under the strip to read what belongs on it.
+
+*Narrative Legos* is not a timeline but a set of bricks, after Ken Levine's GDC 2014 talk: stars, their passions, the deeds that feed or starve them, the friction between stars, a star's regard for the player, and the payoff. The brick names past "star" and "passion" are this app's own shorthand for the talk's ideas.
+
+To make your own, press a structure's name, type a name at the bottom of the list and press `Enter`. Press `edit` on any structure, built-in ones included, to change it; your copy is saved in the project's `Structures` folder.
 
 ## Install
 
-Install via the Omarchy Package Repository via the `omawrite` package. It's installed by default in new installations of Omarchy (from Quattro forward).
+Scaletta installs beside Omawrite and keeps its own settings, so you can have both.
 
-## Command line
+```sh
+git clone https://github.com/alessandrobelli/scaletta
+cd scaletta
+./bin/install
+```
 
-`omawrite` opens an empty document and `omawrite FILE` opens a Markdown file.
-`omawrite --help` answers in the terminal without opening a window.
+This builds the app and installs it for your user under `~/.local`, with no `sudo`. `./bin/install --uninstall` removes it again.
 
-## Notes folder
+Requirements: Qt 6 (`qt6-base`, `qt6-declarative`), `xdg-desktop-portal` with a portal backend, and to build: a C++17 compiler, `cmake` and `make`. It is made for Omarchy and follows its theme and language.
 
-Omawrite can also work like a quiet Obsidian. Click the library icon (books on a
-shelf) in the footer and choose a folder of Markdown notes. From then on:
+## Getting started
 
-- `Ctrl+O` finds a note by fuzzy-matching its name and folders, recent notes
-  first. `Enter` opens it in a new tab, `Ctrl+Enter` in the current one, and
-  `Shift+Enter` creates a note named after what you typed.
-- Notes stay open as tabs along the top. Leaving a tab saves it.
-  `Ctrl+Tab` / `Ctrl+Shift+Tab` (or `Ctrl+PgDown` / `Ctrl+PgUp`) move between
-  them, `Ctrl+1` to `Ctrl+9` jump to one, and `Ctrl+W` closes it.
-- The tabs come back the next time Omawrite starts.
-- `Ctrl+T` opens an empty tab to write in. When you leave it, it is saved in
-  the notes folder, named after its first line; an empty one just closes.
-- `Ctrl+Shift+O` still opens any file through the file chooser.
-
-Hidden folders such as `.obsidian`, `.git` and `.trash` are skipped. The `×`
-next to the folder name in the switcher turns all of this off again, and
-Omawrite is back to a single document with `Ctrl+O` as the file chooser.
+1. Open **Settings** and press `+ choose a folder`. Pick the folder your project lives in.
+2. Under **Pieces**, press `+ piece` and name a kind and its folder, for example `Quests` in `Quests`.
+3. Under **Parts**, press a part's structure to choose one.
+4. Open the new tab, point at the strip, and press `+` on a beat to start a piece there.
 
 ## Shortcuts
 
-- `Ctrl+S` saves. Unsaved documents use the XDG desktop portal file picker.
-- `Ctrl+Shift+S` saves as.
-- `Ctrl+O` opens a Markdown file through the portal picker.
-- `Ctrl+P` opens the system print dialog.
-- `Ctrl+N` opens a new Omawrite window.
-- `Ctrl+Z`, `Ctrl+Shift+Z`, and `Ctrl+Y` handle undo and redo.
-- `Super+F` toggles fullscreen. Qt maps this key as `Meta+F`.
-- `Ctrl+F` searches the document. Use `Enter` or `Ctrl+G` for the next match and `Shift+Enter` for the previous match.
-- `Ctrl+H` opens find and replace.
-- `Ctrl+B`, `Ctrl+I`, and `Ctrl+Shift+X` toggle bold, italic, and strikethrough Markdown. `Ctrl+K` inserts a link.
-- `Ctrl+=` and `Ctrl+-` change the text size, `Ctrl+0` returns to the default.
-  `Ctrl+scroll` does the same.
-- `Ctrl+Shift+C` copies the rendered document as HTML, with plain text as a fallback.
-- `Ctrl+?`, `Ctrl+/`, or `F1` shows the keyboard shortcut reference.
-- In the unsaved-changes dialog, `C`, `D`, and `S` choose Cancel, Discard, and Save, with or without `Alt`. `Escape` cancels.
+Everything from Omawrite, plus:
 
-Once a document has been saved to a file, edits are auto-saved to that file a
-moment after you stop typing, so `Ctrl+S` is rarely needed. Untitled drafts are
-never auto-saved — they wait for an explicit save so Omawrite never picks a file
-name for you. Unsaved drafts are recovered after an abnormal exit. Omawrite also
-watches open files and warns before an external change can replace local work;
-auto-save pauses until you reload, keep your version, or save. A recovered draft
-is never auto-saved over its file — save it to keep it.
+| Key | What |
+| --- | --- |
+| `Alt+1` … `Alt+9` | Go to a view: Write, each kind of piece, Dashboard, Settings |
+| `Escape` | Leave the dashboard or the settings |
+| `Ctrl+O` | Find a note in the project folder |
+| `Ctrl+T` | New note in a tab |
+| `Ctrl+=` / `Ctrl+-` | Text size |
+| `F1` | All shortcuts |
 
-The font button in the footer picks the writing font from any installed text font,
-and Omawrite remembers the choice. IBM Plex Mono is the default.
-
-Text follows the desktop text size — `omarchy display text size`, or GNOME's
-`text-scaling-factor` — and re-flows without a restart. The default of 12px leaves
-Omawrite at the size it is designed around; larger and smaller sizes scale from there.
-`Ctrl+=`, `Ctrl+-`, and `Ctrl+scroll` set your own size on top of that, from 50% to
-300% in browser-sized steps. It is remembered for the next window you open.
-
-Omawrite speaks the language picked under Omarchy's Setup > Language and switches with it, without a restart. Right-to-left languages mirror the window. The translations live in `src/i18n/`, one JSON file per language keyed by the English text, and `src/i18n/en.json` lists every string to translate.
-
-## Requirements
-
-- Qt 6: `qt6-base` and `qt6-declarative` (which includes Qt Quick Controls)
-- `xdg-desktop-portal` and a portal backend
-
-The IBM Plex Mono font is bundled under the SIL Open Font License 1.1; see
-`fonts/OFL.txt`. The font is copyright IBM Corp.
-
-## Build
-
-For a local build, install the Qt requirements above, a C++17 compiler such as `gcc`, `cmake`, and `make`. `bin/build` configures and builds into `build/`, and `bin/test` builds and runs the Qt test suite through `ctest`.
+## Build and test
 
 ```sh
-./bin/test
-./build/omawrite
+./bin/test          # builds, then runs the three test suites offscreen
+./build/scaletta    # run the local build
 ```
 
-`bin/test` runs the Qt test suite with the offscreen platform, so it does not
-require an active graphical session. To open a file with the local build:
+English and Italian are complete. Other languages use Omawrite's translations for what the two apps share and English for the rest; the texts live in `src/i18n/`, one JSON file per language.
 
-```sh
-./build/omawrite path/to/document.md
-```
+## Credits and licence
+
+Scaletta is built on [Omawrite](https://github.com/omacom/omawrite) by David Heinemeier Hansson and its contributors, and stays under the same MIT licence. IBM Plex Mono is bundled under the SIL Open Font License 1.1 (`fonts/OFL.txt`), copyright IBM Corp.

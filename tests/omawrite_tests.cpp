@@ -674,7 +674,7 @@ private slots:
 
     void answersHelpBeforeOpeningAWindow() {
         const QString usage = Cli::usage();
-        QVERIFY(usage.contains(QStringLiteral("omawrite [FILE]")));
+        QVERIFY(usage.contains(QStringLiteral("scaletta [FILE]")));
         QVERIFY(usage.contains(QStringLiteral("-h, --help")));
 
         const auto answer = [](const QStringList &arguments) {

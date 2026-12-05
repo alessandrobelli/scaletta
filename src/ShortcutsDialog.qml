@@ -27,6 +27,7 @@ Dialog {
         { key: "Ctrl+Tab / Ctrl+PgDown", desc: qsTr("Next Tab"), notes: true },
         { key: "Ctrl+Shift+Tab / Ctrl+PgUp", desc: qsTr("Previous Tab"), notes: true },
         { key: "Ctrl+1 … Ctrl+9", desc: qsTr("Go to Tab"), notes: true },
+        { key: "Alt+1 … Alt+9", desc: qsTr("Go to View"), notes: true },
         { key: "Ctrl+Z", desc: qsTr("Undo") },
         { key: "Ctrl+Shift+Z / Ctrl+Y", desc: qsTr("Redo") },
         { key: "F11 / Super+F", desc: qsTr("Fullscreen") },

@@ -66,10 +66,10 @@ Dialog {
         Label {
             width: parent.width
             text: root.deleted
-                ? qsTr("This file was removed outside Omawrite. Keep your text as an unsaved document?")
+                ? qsTr("This file was removed outside Scaletta. Keep your text as an unsaved document?")
                 : (root.locallyModified
-                   ? qsTr("This file changed outside Omawrite. Reloading will discard your changes.")
-                   : qsTr("This file changed outside Omawrite."))
+                   ? qsTr("This file changed outside Scaletta. Reloading will discard your changes.")
+                   : qsTr("This file changed outside Scaletta."))
             color: root.textColor
             wrapMode: Text.Wrap
             font.family: "IBM Plex Mono"

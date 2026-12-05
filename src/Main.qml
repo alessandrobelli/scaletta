@@ -12,9 +12,48 @@ ApplicationWindow {
     minimumWidth: 720
     minimumHeight: 520
     visible: true
-    title: (backend.modified ? "* " : "") + backend.fileName + " - " + qsTr("Write")
+    title: (backend.modified ? "* " : "") + backend.fileName + " - Scaletta"
 
     readonly property var vault: backend.vault
+    readonly property var project: backend.project
+    // What fills the window: the document, the dashboard, or the settings.
+    property string page: "doc"
+    // The part of the story the strip and the dashboard show.
+    property int partIndex: 0
+    readonly property int shownPart: {
+        project.revision;
+        return Math.max(0, Math.min(partIndex, project.parts.length - 1));
+    }
+    readonly property string docPath: vault.pathForUrl(backend.fileUrl)
+    readonly property string docTitle: backend.fileName.replace(/\.(md|markdown|txt)$/i, "")
+    // The kind of piece the document is, -1 for any other file.
+    readonly property int docKind: {
+        project.revision;
+        return project.kindOf(docPath);
+    }
+    // The kind tab that is showing, -1 for plain writing. It follows the
+    // document, except on a kind with no pieces yet, which has none to show.
+    property int kindTab: -1
+    onDocKindChanged: kindTab = docKind
+    // Where each tab was last, to come back to.
+    property var lastPieces: ({})
+    property string lastWritePath: ""
+    readonly property bool pieceView: page === "doc" && kindTab >= 0
+    readonly property bool pieceOpen: pieceView && docKind === kindTab
+    // The strip takes its room from the top of the writing area.
+    readonly property int topInset: pieceView ? footerHeight + scaledSize(70) : footerHeight
+    readonly property var modeTabs: {
+        var tabs = [{ label: qsTr("Write"), mode: "write", kind: -1 }];
+        if (project.enabled) {
+            project.revision;
+            var kinds = project.kinds;
+            for (var i = 0; i < kinds.length; ++i)
+                tabs.push({ label: kinds[i].name, mode: "kind", kind: i });
+            tabs.push({ label: qsTr("Dashboard"), mode: "dashboard", kind: -1 });
+        }
+        tabs.push({ label: qsTr("Settings"), mode: "settings", kind: -1 });
+        return tabs;
+    }
     readonly property bool darkMode: backend.darkMode
     readonly property color pageColor: backend.themeBackground
     readonly property color textColor: backend.themeForeground
@@ -85,6 +124,135 @@ ApplicationWindow {
         pendingAction = "close";
         if (!unsavedChangesDialog.opened)
             unsavedChangesDialog.open();
+    }
+
+    function modeActive(tab) {
+        if (tab.mode === "write")
+            return page === "doc" && kindTab < 0;
+        if (tab.mode === "kind")
+            return page === "doc" && kindTab === tab.kind;
+        return page === tab.mode;
+    }
+
+    function activateMode(tab) {
+        if (tab.mode === "write")
+            showWrite();
+        else if (tab.mode === "kind")
+            showKind(tab.kind);
+        else
+            showPage(tab.mode);
+    }
+
+    // The dashboard and the settings read the files, so what is on screen
+    // is saved before either shows.
+    function showPage(name) {
+        if (name !== "doc") {
+            backend.flushAutoSave();
+            backend.settleStructureEdit();
+        }
+        page = name;
+        if (name === "doc")
+            editor.forceActiveFocus();
+    }
+
+    // Back to plain writing: the note that was open before the pieces, or
+    // an empty page.
+    function showWrite() {
+        page = "doc";
+        if (docKind < 0 || !vault.enabled) {
+            kindTab = -1;
+            editor.forceActiveFocus();
+            return;
+        }
+        if (lastWritePath.length > 0 && vault.indexOfTab(lastWritePath) >= 0) {
+            openInTab(lastWritePath, false, false);
+            return;
+        }
+        for (var i = vault.tabs.length - 1; i >= 0; --i) {
+            if (vault.tabs[i].length > 0 && project.kindOf(vault.tabs[i]) < 0) {
+                activateTab(i);
+                return;
+            }
+        }
+        newNoteTab();
+    }
+
+    // A kind's tab opens the piece that was last open in it, or its first.
+    function showKind(kind) {
+        page = "doc";
+        if (docKind === kind) {
+            kindTab = kind;
+            editor.forceActiveFocus();
+            return;
+        }
+        var list = project.pieces(kind, shownPart);
+        var path = lastPieces[kind] || "";
+        var known = false;
+        for (var i = 0; i < list.length; ++i) {
+            if (list[i].path === path)
+                known = true;
+        }
+        if (!known)
+            path = list.length > 0 ? list[0].path : "";
+        kindTab = kind;
+        if (path.length > 0)
+            openPiece(path);
+    }
+
+    // Pieces follow one another in a single tab rather than piling up.
+    function openPiece(path) {
+        openInTab(path, docKind >= 0, false);
+    }
+
+    function movePiece(beat) {
+        if (!backend.pieceMode)
+            return;
+        backend.setPieceList("beats", project.withPlacement(backend.pieceList("beats"), shownPart, beat));
+    }
+
+    function newPiece(name, beat) {
+        var path = project.createPiece(kindTab, name);
+        if (path.length === 0) {
+            backend.setStatus(qsTr("Could not create %1.").arg(name));
+            return;
+        }
+        openPiece(path);
+        if (beat >= 0 && docPath === path)
+            movePiece(beat);
+    }
+
+    function cyclePart() {
+        var count = project.parts.length;
+        if (count > 1)
+            partIndex = (shownPart + 1) % count;
+    }
+
+    function pickStructure(part) {
+        structurePicker.part = part;
+        structurePicker.open();
+    }
+
+    // A structure is a note like any other, and is edited as one.
+    function openStructureNote(path, name) {
+        if (path.length === 0) {
+            backend.setStatus(qsTr("Could not create %1.").arg(name));
+            return;
+        }
+        page = "doc";
+        openInTab(path, false, false);
+    }
+
+    function rememberDocument() {
+        var path = vault.pathForUrl(backend.fileUrl);
+        var kind = project.kindOf(path);
+        kindTab = kind;
+        if (kind >= 0) {
+            var pieces = lastPieces;
+            pieces[kind] = path;
+            lastPieces = pieces;
+        } else if (path.length > 0) {
+            lastWritePath = path;
+        }
     }
 
     function requestOpen(url) {
@@ -560,6 +728,24 @@ ApplicationWindow {
         }
     }
 
+    // Alt+1 is plain writing, and the tabs after it follow in order.
+    Instantiator {
+        model: 9
+        delegate: Shortcut {
+            required property int index
+            enabled: index < win.modeTabs.length
+            sequence: "Alt+" + (index + 1)
+            onActivated: win.activateMode(win.modeTabs[index])
+        }
+    }
+
+    // Esc leaves the dashboard or the settings for the text.
+    Shortcut {
+        sequence: "Escape"
+        enabled: win.page !== "doc" && !structurePicker.visible && !fontPicker.visible
+        onActivated: win.showPage("doc")
+    }
+
     Shortcut {
         sequence: "Ctrl+N"
         onActivated: backend.newWindow()
@@ -621,7 +807,12 @@ ApplicationWindow {
                 filePicker.saveFile(suggestedUrl);
         }
 
+        function onFileUrlChanged() {
+            win.rememberDocument();
+        }
+
         function onSaveSucceeded() {
+            saveFlash.restart();
             // Save As gives the tab its new file.
             win.syncCurrentTab();
             // Only a save the writer chose in the prompt carries out the
@@ -670,7 +861,9 @@ ApplicationWindow {
         function onFolderSelected(url) {
             vault.folder = vault.pathForUrl(url);
             win.syncCurrentTab();
-            win.openNoteSwitcher();
+            // Chosen from the settings, the folder's settings come next.
+            if (win.page === "doc")
+                win.openNoteSwitcher();
         }
 
         function onCancelled(forSave) {
@@ -763,7 +956,8 @@ ApplicationWindow {
             // Inset the scrolling area by the footer strip at both ends, so
             // scrolled text never runs under the footer buttons, status, or
             // word count, and stops just as far short of the top edge.
-            anchors.topMargin: win.footerHeight
+            anchors.topMargin: win.topInset
+            visible: win.page === "doc" && (win.kindTab < 0 || win.pieceOpen)
             anchors.bottomMargin: win.footerHeight
             clip: true
             contentWidth: width
@@ -980,13 +1174,29 @@ ApplicationWindow {
                     scrollTo(Math.max(0, cursorTop - margin));
             }
 
+            // A piece's title and its checklists scroll away with its text.
+            PieceHeader {
+                id: pieceHeader
+                objectName: "pieceHeader"
+                app: win
+                project: win.project
+                visible: win.pieceOpen
+                x: editor.x
+                y: win.scaledSize(6)
+                width: editor.width
+                height: implicitHeight
+                title: win.docTitle
+            }
+
             TextEdit {
                 id: editor
                 objectName: "sourceEditor"
                 x: Math.round((editorFlick.width - width) / 2)
                 // The resting position counts from the window's top edge, so
                 // take back the top inset the Flickable already adds.
-                y: Math.max(0, Math.max(42, Math.round(win.height * 0.05)) - win.footerHeight)
+                y: win.pieceOpen
+                    ? pieceHeader.y + pieceHeader.height
+                    : Math.max(0, Math.max(42, Math.round(win.height * 0.05)) - win.footerHeight)
                 width: win.editorWidth
                 height: Math.max(editorFlick.height - y - 96, implicitHeight + 20)
                 text: ""
@@ -1473,6 +1683,25 @@ ApplicationWindow {
                 onClicked: fontPicker.opened ? fontPicker.close() : fontPicker.open()
             }
 
+            // The steps are drawn as a save lands, then fade.
+            StepsMark {
+                id: saveMark
+                objectName: "saveMark"
+                width: win.scaledSize(10)
+                height: win.scaledSize(10)
+                anchors.verticalCenter: parent.verticalCenter
+                color: win.mutedColor
+                opacity: 0
+
+                SequentialAnimation {
+                    id: saveFlash
+                    PropertyAction { target: saveMark; property: "opacity"; value: 0.75 }
+                    ScriptAction { script: saveMark.play() }
+                    PauseAnimation { duration: 1300 }
+                    NumberAnimation { target: saveMark; property: "opacity"; to: 0; duration: 300 }
+                }
+            }
+
             Label {
                 text: backend.status
                 color: win.mutedColor
@@ -1530,7 +1759,7 @@ ApplicationWindow {
         Item {
             id: tabZone
             objectName: "tabZone"
-            visible: win.vault.enabled && win.vault.tabs.length > 0
+            visible: win.vault.enabled && win.vault.tabs.length > 0 && win.page === "doc" && win.kindTab < 0
             anchors.top: parent.top
             anchors.left: parent.left
             anchors.right: parent.right
@@ -1582,7 +1811,8 @@ ApplicationWindow {
                 anchors.top: parent.top
                 anchors.topMargin: win.scaledSize(6)
                 anchors.horizontalCenter: parent.horizontalCenter
-                width: Math.min(contentWidth, win.width - 48)
+                // Centred between the mode tabs and their mirror image.
+                width: Math.min(contentWidth, Math.max(120, win.width - 48 - 2 * (modeRow.width + 12)))
                 height: win.scaledSize(30)
                 orientation: ListView.Horizontal
                 spacing: win.scaledSize(4)
@@ -1653,6 +1883,139 @@ ApplicationWindow {
                     }
                 }
             }
+        }
+
+        // The ways to look at the project, as bare words in the corner:
+        // plain writing, one tab per kind of piece, the dashboard, and the
+        // settings.
+        Row {
+            id: modeRow
+            objectName: "modeTabs"
+            x: 10
+            y: Math.round((win.footerHeight - height) / 2) + 1
+            z: 10
+
+            Repeater {
+                model: win.modeTabs
+
+                WordButton {
+                    required property var modelData
+                    app: win
+                    objectName: "modeTab"
+                    text: modelData.label
+                    active: win.modeActive(modelData)
+                    restOpacity: 0.55
+                    onClicked: win.activateMode(modelData)
+                }
+            }
+        }
+
+        StructureStrip {
+            id: structureStrip
+            objectName: "structureStrip"
+            app: win
+            project: win.project
+            visible: win.pieceView
+            x: Math.round((parent.width - width) / 2)
+            y: win.footerHeight + win.scaledSize(6)
+            z: 8
+            width: win.editorWidth
+            kind: win.kindTab
+            part: win.shownPart
+            currentPath: win.pieceOpen ? win.docPath : ""
+            currentTitle: win.docTitle
+            currentBeat: {
+                backend.pieceRevision;
+                win.project.revision;
+                return win.pieceOpen && backend.pieceMode
+                    ? win.project.beatOf(backend.pieceList("beats"), win.shownPart) : -2;
+            }
+            accent: backend.stripColor
+            onPieceRequested: function(path) { win.openPiece(path); }
+            onStructureRequested: win.pickStructure(win.shownPart)
+            onPartRequested: win.cyclePart()
+            onMoveRequested: function(beat) { win.movePiece(beat); }
+            onNewPieceRequested: function(name, beat) { win.newPiece(name, beat); }
+        }
+
+        // A kind with nothing in its folder yet.
+        Label {
+            objectName: "emptyKind"
+            visible: win.pieceView && !win.pieceOpen
+            anchors.centerIn: parent
+            text: qsTr("Nothing here yet. Point at the strip and press + to start a piece.")
+            color: win.mutedColor
+            opacity: 0.75
+            font.family: "IBM Plex Mono"
+            font.pixelSize: win.scaledSize(12)
+        }
+
+        Dashboard {
+            id: dashboard
+            objectName: "dashboard"
+            app: win
+            project: win.project
+            visible: win.page === "dashboard"
+            anchors.fill: parent
+            anchors.topMargin: win.footerHeight
+            anchors.bottomMargin: win.footerHeight
+            part: win.shownPart
+            accent: backend.stripColor
+            onPartRequested: win.cyclePart()
+            onStructureRequested: win.pickStructure(win.shownPart)
+        }
+
+        SettingsPage {
+            id: settingsPage
+            objectName: "settingsPage"
+            app: win
+            project: win.project
+            visible: win.page === "settings"
+            anchors.fill: parent
+            anchors.topMargin: win.footerHeight
+            anchors.bottomMargin: win.footerHeight
+            onFolderRequested: win.chooseNotesFolder()
+            onFolderOffRequested: win.turnOffNotesFolder()
+            onStructureRequested: function(part) { win.pickStructure(part); }
+            onFontRequested: fontPicker.open()
+        }
+
+        StructurePicker {
+            id: structurePicker
+            objectName: "structurePicker"
+            app: win
+            project: win.project
+            parent: Overlay.overlay
+            x: Math.round((win.width - width) / 2)
+            y: Math.round(win.height * 0.12)
+            width: Math.min(win.scaledSize(520), win.width - 48)
+            onChosen: function(name) { win.project.setPartStructure(structurePicker.part, name); }
+            onEditRequested: function(name) { win.openStructureNote(win.project.structurePath(name), name); }
+            onCreateRequested: function(name) { win.openStructureNote(win.project.createStructure(name), name); }
+            onClosed: if (win.page === "doc") editor.forceActiveFocus()
+        }
+
+        // The mark draws itself once as the window opens.
+        StepsMark {
+            id: openingMark
+            objectName: "openingMark"
+            anchors.centerIn: parent
+            width: win.scaledSize(44)
+            height: win.scaledSize(44)
+            z: 20
+            color: win.mutedColor
+            opacity: 0
+            stepDuration: 110
+
+            SequentialAnimation {
+                id: openingDraw
+                PropertyAction { target: openingMark; property: "opacity"; value: 0.5 }
+                ScriptAction { script: openingMark.play() }
+                PauseAnimation { duration: 700 }
+                NumberAnimation { target: openingMark; property: "opacity"; to: 0; duration: 260 }
+            }
+            // Only over an empty page, never over writing.
+            Component.onCompleted: if (editor.length === 0 && win.page === "doc") openingDraw.start()
         }
 
         NoteSwitcher {
