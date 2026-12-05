@@ -31,7 +31,8 @@ class Project : public QObject {
     // `itemsText` (the items joined with ", ", as typed in the settings).
     Q_PROPERTY(QVariantList checklists READ checklists NOTIFY changed)
     // The project's own structures, then the built-in ones it does not
-    // override by name. Each entry: `name`, `beats` (how many), `builtin`.
+    // override by name. Each entry: `name`, `beats` (how many), `builtin`,
+    // `about` (what its note says before the first beat).
     Q_PROPERTY(QVariantList structures READ structures NOTIFY changed)
     // Goes up whenever anything a view reads may have changed: the settings,
     // a structure, or a piece file. Views bind to it to recompute.
@@ -138,6 +139,11 @@ public:
     // One entry per piece, kind by kind: `title`, `words` (in the body,
     // frontmatter left out).
     Q_INVOKABLE QVariantList wordCounts() const;
+
+    // The folders directly in the project that hold notes, for choosing
+    // which ones are kinds of piece. Each entry: `name`, `notes` (how many).
+    // Hidden folders and Structures are left out.
+    Q_INVOKABLE QVariantList folders() const;
 
 signals:
     void folderChanged();

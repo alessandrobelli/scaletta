@@ -16,7 +16,8 @@ ApplicationWindow {
 
     readonly property var vault: backend.vault
     readonly property var project: backend.project
-    // What fills the window: the document, the dashboard, or the settings.
+    // What fills the window: the document, the dashboard, the settings, or
+    // the guide a first window opens on.
     property string page: "doc"
     // The part of the story the strip and the dashboard show.
     property int partIndex: 0
@@ -150,6 +151,9 @@ ApplicationWindow {
             backend.flushAutoSave();
             backend.settleStructureEdit();
         }
+        // Leaving the guide any way at all is having seen it.
+        if (page === "guide" && name !== "guide")
+            backend.welcomed = true;
         page = name;
         if (name === "doc")
             editor.forceActiveFocus();
@@ -158,7 +162,7 @@ ApplicationWindow {
     // Back to plain writing: the note that was open before the pieces, or
     // an empty page.
     function showWrite() {
-        page = "doc";
+        showPage("doc");
         if (docKind < 0 || !vault.enabled) {
             kindTab = -1;
             editor.forceActiveFocus();
@@ -179,7 +183,7 @@ ApplicationWindow {
 
     // A kind's tab opens the piece that was last open in it, or its first.
     function showKind(kind) {
-        page = "doc";
+        showPage("doc");
         if (docKind === kind) {
             kindTab = kind;
             editor.forceActiveFocus();
@@ -1931,6 +1935,10 @@ ApplicationWindow {
                     ? win.project.beatOf(backend.pieceList("beats"), win.shownPart) : -2;
             }
             accent: backend.stripColor
+            coach: {
+                win.project.revision;
+                return win.pieceView && win.project.placedCount(win.shownPart).placed === 0;
+            }
             onPieceRequested: function(path) { win.openPiece(path); }
             onStructureRequested: win.pickStructure(win.shownPart)
             onPartRequested: win.cyclePart()
@@ -1978,6 +1986,26 @@ ApplicationWindow {
             onFolderOffRequested: win.turnOffNotesFolder()
             onStructureRequested: function(part) { win.pickStructure(part); }
             onFontRequested: fontPicker.open()
+            onGuideRequested: win.showPage("guide")
+        }
+
+        GuidePage {
+            id: guidePage
+            objectName: "guidePage"
+            app: win
+            project: win.project
+            visible: win.page === "guide"
+            anchors.fill: parent
+            anchors.topMargin: win.footerHeight
+            anchors.bottomMargin: win.footerHeight
+            onWriteRequested: win.showPage("doc")
+            onFolderRequested: win.chooseNotesFolder()
+            onFinished: function(kind) {
+                if (kind >= 0)
+                    win.showKind(kind);
+                else
+                    win.showPage("doc");
+            }
         }
 
         StructurePicker {
@@ -2015,7 +2043,10 @@ ApplicationWindow {
                 NumberAnimation { target: openingMark; property: "opacity"; to: 0; duration: 260 }
             }
             // Only over an empty page, never over writing.
-            Component.onCompleted: if (editor.length === 0 && win.page === "doc") openingDraw.start()
+            Component.onCompleted: Qt.callLater(function() {
+                if (editor.length === 0 && win.page === "doc")
+                    openingDraw.start();
+            })
         }
 
         NoteSwitcher {

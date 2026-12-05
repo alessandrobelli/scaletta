@@ -123,6 +123,12 @@ int main(int argc, char *argv[]) {
     if (backend.fileUrl().isLocalFile())
         vault.noteOpened(Vault::pathForUrl(backend.fileUrl()));
 
+    // The first window ever, with nothing to open, starts on the guide
+    // rather than on a page that says nothing about the rest. A folder
+    // chosen before the guide existed is shown its answers already ticked.
+    if (args.size() <= 1 && !backend.welcomed() && !backend.modified() && backend.fileUrl().isEmpty())
+        engine.rootObjects().constFirst()->setProperty("page", QStringLiteral("guide"));
+
     // `omarchy agent look app` runs the app offscreen with these set, to see
     // the window without a display: size it to OMARCHY_LOOK_SIZE when given,
     // press the keys in OMARCHY_LOOK_KEYS through the window's Shortcuts,
@@ -131,6 +137,9 @@ int main(int argc, char *argv[]) {
     // such as "move:640,50 click:640,50", taken in order after the keys.
     if (const QString shot = qEnvironmentVariable("OMARCHY_LOOK_SCREENSHOT"); !shot.isEmpty()) {
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst());
+        // SCALETTA_LOOK_PAGE opens on a page no key leads to, such as "guide".
+        if (const QString page = qEnvironmentVariable("SCALETTA_LOOK_PAGE"); window && !page.isEmpty())
+            window->setProperty("page", page);
         const QStringList size = qEnvironmentVariable("OMARCHY_LOOK_SIZE").split(QLatin1Char('x'));
         if (window && size.size() == 2)
             window->resize(size[0].toInt(), size[1].toInt());

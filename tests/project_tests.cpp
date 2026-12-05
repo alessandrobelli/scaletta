@@ -656,7 +656,8 @@ private slots:
 
         const QString path = project.structurePath(u"story circle"_s);
         QCOMPARE(path, QDir(fixture.folder.path()).absoluteFilePath(u"Structures/Story Circle.md"_s));
-        QVERIFY(read(path).startsWith(u"# Story Circle\n\n## You\nA character in a zone of comfort.\n\n## Need\n"_s));
+        QVERIFY(read(path).startsWith(u"# Story Circle\n\nDan Harmon's eight steps, made to loop. For episodes and quests.\n\n"
+                                     "## You\nA character in a zone of comfort.\n\n## Need\n"_s));
         QVERIFY(read(path).endsWith(u"## Change\nHaving changed.\n"_s));
         QCOMPARE(changed.count(), 1);
         QCOMPARE(column(project.structures(), u"name"_s).mid(0, 2),
@@ -1194,6 +1195,41 @@ private slots:
         QVERIFY(bumped());
         QCOMPARE(folderChanged.count(), 2);
         QVERIFY(project.pieces(0, 0).isEmpty());
+    }
+
+    void listsTheFoldersThatHoldNotes() {
+        QTemporaryDir folder;
+        QSettings settings(folder.filePath(u"settings.ini"_s), QSettings::IniFormat);
+        write(folder.filePath(u"Quests/One.md"_s), u"x\n"_s);
+        write(folder.filePath(u"Quests/Two.md"_s), u"x\n"_s);
+        write(folder.filePath(u"Quests/00 Index.md"_s), u"x\n"_s);
+        write(folder.filePath(u"30 Notes/A.md"_s), u"x\n"_s);
+        write(folder.filePath(u"Art/picture.txt"_s), u"x\n"_s);
+        write(folder.filePath(u".obsidian/app.md"_s), u"x\n"_s);
+        write(folder.filePath(u"_Archive/Old.md"_s), u"x\n"_s);
+        write(folder.filePath(u"Structures/Mine.md"_s), u"## One\n"_s);
+        Project project(nullptr, &settings);
+        QVERIFY(project.folders().isEmpty());
+        project.setFolder(folder.path());
+
+        const QVariantList folders = project.folders();
+        QCOMPARE(column(folders, u"name"_s), (QStringList{u"30 Notes"_s, u"Quests"_s}));
+        QCOMPARE(numbers(folders, u"notes"_s), (QList<int>{1, 2}));
+    }
+
+    void aStructureSaysWhatItIsFor() {
+        QTemporaryDir folder;
+        QSettings settings(folder.filePath(u"settings.ini"_s), QSettings::IniFormat);
+        write(folder.filePath(u"Structures/Mine.md"_s),
+              u"# Mine\n\nTwenty minutes,\nbeat by beat.\n\n## One\nFirst.\n"_s);
+        Project project(nullptr, &settings);
+        project.setFolder(folder.path());
+
+        const QVariantList structures = project.structures();
+        QCOMPARE(structures.at(0).toMap().value(u"about"_s).toString(), u"Twenty minutes, beat by beat."_s);
+        QCOMPARE(project.beats(u"Mine"_s).at(0).toMap().value(u"ref"_s).toString(), u"First."_s);
+        for (const QVariant &structure : structures)
+            QVERIFY(!structure.toMap().value(u"about"_s).toString().isEmpty());
     }
 };
 

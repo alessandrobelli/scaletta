@@ -96,10 +96,19 @@ Requirements: Qt 6 (`qt6-base`, `qt6-declarative`), `xdg-desktop-portal` with a 
 
 ## Getting started
 
-1. Open **Settings** and press `+ choose a folder`. Pick the folder your project lives in.
-2. Under **Pieces**, press `+ piece` and name a kind and its folder, for example `Quests` in `Quests`.
-3. Under **Parts**, press a part's structure to choose one.
-4. Open the new tab, point at the strip, and press `+` on a beat to start a piece there.
+The first time Scaletta opens it shows a short guide: just write, or set up a story.
+
+![The guide: choose your pieces, a structure, and what to watch](docs/guide.png)
+
+To set up a story, choose its folder. It can be new or already full of notes. The guide then asks three things, and each answer is a press:
+
+1. **What are your pieces?** It lists the folders that already hold notes, so an existing project is set up by ticking, not typing. Each ticked folder becomes a tab.
+2. **What shape does the story have?** Pick one structure to start with. A story in several parts, each with its own structure, is set in Settings.
+3. **Anything to watch in every piece?** Optional checklists, such as the senses a piece speaks to.
+
+Then open a tab, point at the strip, and press `+` on a beat to start a piece there, or `move … here` to place the piece you have open. A line under the strip says so until the first piece is placed.
+
+The guide is always in **Settings**, next to the folder's name.
 
 ## Shortcuts
 

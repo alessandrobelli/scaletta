@@ -55,6 +55,8 @@ class Backend : public QObject {
     Q_PROPERTY(bool showFields READ showFields WRITE setShowFields NOTIFY showFieldsChanged)
     // The colour of the structure strip and of the structure chart.
     Q_PROPERTY(QString stripColor READ stripColor WRITE setStripColor NOTIFY stripColorChanged)
+    // Whether the first-run guide has been seen through or dismissed.
+    Q_PROPERTY(bool welcomed READ welcomed WRITE setWelcomed NOTIFY welcomedChanged)
 
 public:
     explicit Backend(QObject *parent = nullptr);
@@ -69,6 +71,8 @@ public:
     void setShowFields(bool show);
     QString stripColor() const { return m_stripColor; }
     void setStripColor(const QString &color);
+    bool welcomed() const;
+    void setWelcomed(bool welcomed);
 
     QUrl fileUrl() const { return m_fileUrl; }
     QString fileName() const;
@@ -166,6 +170,7 @@ signals:
     void pieceChanged();
     void showFieldsChanged();
     void stripColorChanged();
+    void welcomedChanged();
     void saveFailed();
     void openDialogRequested();
     void saveDialogRequested(const QUrl &suggestedUrl);

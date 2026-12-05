@@ -19,6 +19,9 @@ Item {
     // on screen cannot be moved (none is open, or its fields are showing).
     property int currentBeat: -2
     property color accent: "#00A2FF"
+    // Until the first piece is placed, the words under the strip stay up
+    // with a line saying what to do.
+    property bool coach: false
 
     signal pieceRequested(string path)
     signal structureRequested()
@@ -87,7 +90,7 @@ Item {
     // or the open piece's. -1 is the bin, -2 none.
     property int pointed: -2
     readonly property int viewed: pointed > -2 ? pointed : shownBeat
-    readonly property bool revealed: zone.hovered || nameField.activeFocus
+    readonly property bool revealed: zone.hovered || nameField.activeFocus || coach
     property bool refShown: false
     property bool naming: false
 
@@ -356,8 +359,10 @@ Item {
         y: row.y + row.height
         x: strip.app.scaledSize(6)
         width: parent.width - x * 2
-        visible: strip.revealed && strip.refShown && strip.viewed >= 0 && text.length > 0
-        text: strip.viewed >= 0 && strip.viewed < strip.beats.length ? strip.beats[strip.viewed].ref : ""
+        visible: strip.revealed && text.length > 0
+        text: strip.refShown && strip.viewed >= 0 && strip.viewed < strip.beats.length
+            ? strip.beats[strip.viewed].ref
+            : (strip.coach ? qsTr("Point at a beat, then press “move … here” to place this piece. + starts a new one there.") : "")
         elide: Text.ElideRight
         color: strip.app.mutedColor
         opacity: 0.8

@@ -14,6 +14,7 @@ Flickable {
     signal folderOffRequested()
     signal structureRequested(int part)
     signal fontRequested()
+    signal guideRequested()
 
     readonly property var swatches: [
         { name: qsTr("Blue"), color: "#00A2FF" },
@@ -191,6 +192,14 @@ Flickable {
             pixelSize: 13
             onClicked: settings.folderRequested()
         }
+        WordButton {
+            app: settings.app
+            visible: !settings.project.enabled
+            x: -settings.app.scaledSize(6)
+            text: qsTr("guide")
+            pixelSize: 13
+            onClicked: settings.guideRequested()
+        }
 
         Item {
             visible: settings.project.enabled
@@ -231,6 +240,12 @@ Flickable {
                 app: settings.app
                 text: qsTr("close")
                 onClicked: settings.folderOffRequested()
+            }
+            WordButton {
+                app: settings.app
+                objectName: "openGuide"
+                text: qsTr("guide")
+                onClicked: settings.guideRequested()
             }
         }
 

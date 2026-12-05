@@ -31,6 +31,8 @@ struct Builtin {
 const Builtin builtins[] = {
     {"Hero's Journey", R"(# Hero's Journey
 
+Leave home, face an ordeal, come back changed.
+
 ## Ordinary World
 Life before anything changes.
 
@@ -69,6 +71,8 @@ Home, or not, carrying what was won.
 )"},
     {"Story Circle", R"(# Story Circle
 
+Dan Harmon's eight steps, made to loop. For episodes and quests.
+
 ## You
 A character in a zone of comfort.
 
@@ -94,6 +98,8 @@ They go back to where they started.
 Having changed.
 )"},
     {"Save the Cat", R"(# Save the Cat
+
+Blake Snyder's fifteen film beats, with a midpoint and a low point.
 
 ## Opening Image
 A snapshot of life before.
@@ -142,6 +148,8 @@ The opposite of the opening.
 )"},
     {"Kishōtenketsu", R"(# Kishōtenketsu
 
+Four movements with a turn instead of a conflict.
+
 ## Ki
 Introduce the people and the place.
 
@@ -156,6 +164,8 @@ Bring both together.
 )"},
     {"Three acts", R"(# Three acts
 
+Setup, confrontation, resolution. The simplest frame.
+
 ## Setup
 Who, where, and what upsets it.
 
@@ -169,6 +179,8 @@ The climax and what it leaves behind.
     // Legos" talk (GDC 2014): stars with passions the player can see, and
     // what the player does to feed or starve them.
     {"Narrative Legos", R"(# Narrative Legos
+
+Not a timeline: bricks the player's choices rearrange. After Ken Levine.
 
 ## Star
 A character the player can sway. Few of them, each one memorable.
@@ -201,6 +213,8 @@ struct Structure {
     bool builtin = false;
     // Empty for a built-in one, which has no file until it is edited.
     QString path;
+    // What the note says before its first beat: what the structure is for.
+    QString about;
 };
 
 // Names typed by hand rarely agree on case or stray spaces.
@@ -277,6 +291,23 @@ QList<Beat> parseBeats(const QString &text) {
         ref += line;
     }
     return beats;
+}
+
+// The lines of a structure note before its first beat, title left out.
+QString parseAbout(const QString &text) {
+    QString about;
+    const QStringList lines = Frontmatter::split(text).body.split(QLatin1Char('\n'));
+    for (const QString &raw : lines) {
+        const QString line = raw.trimmed();
+        if (line == QLatin1String("##") || line.startsWith(QLatin1String("## ")))
+            break;
+        if (line.isEmpty() || line == QLatin1String("#") || line.startsWith(QLatin1String("# ")))
+            continue;
+        if (!about.isEmpty())
+            about += QLatin1Char(' ');
+        about += line;
+    }
+    return about;
 }
 
 // A name as it can be written in a `- Name: value` line of the settings
@@ -461,15 +492,17 @@ struct Project::Private {
                 QByteArray bytes;
                 if (file.fileName().startsWith(QLatin1Char('.')) || !readFile(file.absoluteFilePath(), &bytes))
                     continue;
-                structures.append({file.completeBaseName(), parseBeats(QString::fromUtf8(bytes)),
-                                   false, file.absoluteFilePath()});
+                const QString text = QString::fromUtf8(bytes);
+                structures.append({file.completeBaseName(), parseBeats(text), false,
+                                   file.absoluteFilePath(), parseAbout(text)});
             }
         }
         // A project file with a built-in's name is that structure, edited.
         for (const Builtin &builtin : builtins) {
             const QString name = QString::fromUtf8(builtin.name);
+            const QString text = QString::fromUtf8(builtin.text);
             if (!structure(name))
-                structures.append({name, parseBeats(QString::fromUtf8(builtin.text)), true, QString()});
+                structures.append({name, parseBeats(text), true, QString(), parseAbout(text)});
         }
     }
 
@@ -662,7 +695,29 @@ QVariantList Project::structures() const {
     for (const Structure &structure : d->structures) {
         list.append(QVariantMap{{QStringLiteral("name"), structure.name},
                                 {QStringLiteral("beats"), static_cast<int>(structure.beats.size())},
-                                {QStringLiteral("builtin"), structure.builtin}});
+                                {QStringLiteral("builtin"), structure.builtin},
+                                {QStringLiteral("about"), structure.about}});
+    }
+    return list;
+}
+
+QVariantList Project::folders() const {
+    QVariantList list;
+    if (!enabled())
+        return list;
+    const QFileInfoList folders = QDir(m_folder).entryInfoList(
+        QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name | QDir::IgnoreCase);
+    for (const QFileInfo &folder : folders) {
+        const QString name = folder.fileName();
+        if (name.startsWith(QLatin1Char('.')) || name.startsWith(QLatin1Char('_'))
+            || sameName(name, QStringLiteral("Structures")))
+            continue;
+        int notes = 0;
+        const QFileInfoList files = markdownFiles(folder.absoluteFilePath());
+        for (const QFileInfo &file : files)
+            notes += isPieceName(file.fileName()) ? 1 : 0;
+        if (notes > 0)
+            list.append(QVariantMap{{QStringLiteral("name"), name}, {QStringLiteral("notes"), notes}});
     }
     return list;
 }

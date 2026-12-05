@@ -61,6 +61,7 @@ constexpr int textZoomStepCount = int(std::size(textZoomSteps));
 const QString editorFontSetting = QStringLiteral("editor/font");
 const QString stripColorSetting = QStringLiteral("style/stripColor");
 const QString defaultStripColor = QStringLiteral("#00A2FF");
+const QString welcomedSetting = QStringLiteral("guide/welcomed");
 
 // Noto ships a separate family per script, which buries every other font in
 // the picker. Offer only the core Latin families; the rest still serve as
@@ -1283,6 +1284,17 @@ void Backend::setStripColor(const QString &color) {
     m_stripColor = parsed.name().toUpper();
     QSettings().setValue(stripColorSetting, m_stripColor);
     emit stripColorChanged();
+}
+
+bool Backend::welcomed() const {
+    return QSettings().value(welcomedSetting, false).toBool();
+}
+
+void Backend::setWelcomed(bool welcomed) {
+    if (welcomed == this->welcomed())
+        return;
+    QSettings().setValue(welcomedSetting, welcomed);
+    emit welcomedChanged();
 }
 
 void Backend::trackStructure() {
