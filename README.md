@@ -13,7 +13,7 @@
 
 *Scaletta* is the Italian word for a story outline, and for a small staircase.
 
-It is a fork of [Omawrite](https://github.com/omacom/omawrite), the minimal Markdown editor that ships with [Omarchy](https://omarchy.org), and it keeps what makes Omawrite good: one column of text, nothing else on screen, your files as plain Markdown. On top of that it adds the one thing a long story needs, which is a structure to hang the writing on.
+It is built on [Omawrite](https://github.com/omacom/omawrite), the minimal Markdown editor that ships with [Omarchy](https://omarchy.org), and it keeps what makes Omawrite good: one column of text, nothing else on screen, your files as plain Markdown. On top of that it adds the one thing a long story needs, which is a structure to hang the writing on.
 
 ## What it does
 
