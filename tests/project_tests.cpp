@@ -742,10 +742,15 @@ private slots:
 
         // Only spaces is no name at all.
         QCOMPARE(project.createStructure(u"   "_s), folder.absoluteFilePath(u"Structures/Untitled structure.md"_s));
-        // A built-in's name makes the project's own version of it.
-        QCOMPARE(project.createStructure(u"Story Circle"_s), folder.absoluteFilePath(u"Structures/Story Circle.md"_s));
-        QCOMPARE(project.beatNames(u"Story Circle"_s), (QStringList{u"First beat"_s, u"Second beat"_s}));
-        QCOMPARE(changed.count(), 3);
+        // A built-in's name is taken, in any case: a new note under it
+        // would stand in for the built-in in every part that follows it.
+        const QStringList circle = project.beatNames(u"Story Circle"_s);
+        QCOMPARE(project.createStructure(u"Story Circle"_s), QString());
+        QCOMPARE(project.createStructure(u"story CIRCLE"_s), QString());
+        QVERIFY(!QFileInfo::exists(folder.absoluteFilePath(u"Structures/Story Circle.md"_s)));
+        QVERIFY(!QFileInfo::exists(folder.absoluteFilePath(u"Structures/story CIRCLE.md"_s)));
+        QCOMPARE(project.beatNames(u"Story Circle"_s), circle);
+        QCOMPARE(changed.count(), 2);
     }
 
     void listsPieces() {
@@ -1113,14 +1118,16 @@ private slots:
         // Still where they were.
         QCOMPARE(numbers(project.pieces(0, 0), u"beat"_s), (QList<int>{0, 1, -1, -1}));
 
-        // A name moved onto another beat's old place is a new order, and
-        // only the name that is gone is followed.
+        // A name that was already a beat is not a rename onto it: a beat
+        // was deleted and another added, or the list was reordered. Nothing
+        // is followed, or two beats' pieces would end up on one.
+        const QString wakeUpBefore = read(fixture.path(u"Quests/01 Wake up.md"_s));
+        const QString findTheKeyBefore = read(fixture.path(u"Quests/02 Find the key.md"_s));
         project.renameBeats(u"Beat sheet"_s, {u"Opening"_s, u"Twist: the key"_s, u"End"_s},
                             {u"Twist: the key"_s, u"Close"_s, u"End"_s});
-        QCOMPARE(read(fixture.path(u"Quests/01 Wake up.md"_s)),
-                 QString(wakeUp).replace(u"Demo / Hook"_s, u"\"Demo / Twist: the key\""_s));
-        QVERIFY(read(fixture.path(u"Quests/02 Find the key.md"_s)).contains(u"  - \"Demo / Twist: the key\"\n"_s));
-        QCOMPARE(changed.count(), 2);
+        QCOMPARE(read(fixture.path(u"Quests/01 Wake up.md"_s)), wakeUpBefore);
+        QCOMPARE(read(fixture.path(u"Quests/02 Find the key.md"_s)), findTheKeyBefore);
+        QCOMPARE(changed.count(), 1);
     }
 
     void revisionAndSignals() {
@@ -1161,7 +1168,12 @@ private slots:
         QVERIFY(bumped());
         project.setKindName(0, u"Missions"_s);
         QVERIFY(bumped());
+        // A folder another kind reads is refused, and says so.
+        QSignalSpy problems(&project, &Project::problem);
         project.setKindFolder(0, u"30 Notes"_s);
+        QVERIFY(still());
+        QCOMPARE(problems.count(), 1);
+        project.setKindFolder(0, u"15 Missions"_s);
         QVERIFY(bumped());
         project.addKind();
         QVERIFY(bumped());

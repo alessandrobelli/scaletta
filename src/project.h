@@ -37,6 +37,8 @@ class Project : public QObject {
     // Goes up whenever anything a view reads may have changed: the settings,
     // a structure, or a piece file. Views bind to it to recompute.
     Q_PROPERTY(int revision READ revision NOTIFY changed)
+    // True while the pieces are still being read for the first time.
+    Q_PROPERTY(bool loading READ loading NOTIFY changed)
 
 public:
     // Tests pass their own settings file; the app uses the default one.
@@ -56,9 +58,18 @@ public:
     QVariantList checklists() const;
     QVariantList structures() const;
     int revision() const { return m_revision; }
+    bool loading() const { return m_loading; }
+    // For the app: a project made after this reads its pieces off the
+    // interface's thread the first time, and says `changed` when they are
+    // in. Off by default, so a Project is complete as soon as it is made.
+    static void setFirstReadingInBackground(bool on);
 
     // Reads Scaletta.md, the structures and every piece again from disk.
     Q_INVOKABLE void refresh();
+    // The same reading, telling of it only when something came out
+    // different: for the moments that merely might have changed the folder
+    // (a save, the window coming forward, a page being shown).
+    Q_INVOKABLE void check();
 
     // Each of these writes Scaletta.md at once. A folder without one starts
     // from the folder's name, one part ("Story", on "Three acts"), and no
@@ -73,11 +84,16 @@ public:
     Q_INVOKABLE void setKindName(int index, const QString &name);
     Q_INVOKABLE void setKindFolder(int index, const QString &folder);
     Q_INVOKABLE void addKind();
+    // A kind for a folder, under a tab name, in one change. False, with
+    // the reason said, when the folder cannot be a kind's.
+    Q_INVOKABLE bool addKindFor(const QString &folder, const QString &name);
     Q_INVOKABLE void removeKind(int index);
     // Renaming a checklist renames its key in every piece.
     Q_INVOKABLE void setChecklistName(int index, const QString &name);
     Q_INVOKABLE void setChecklistItems(int index, const QString &commaSeparated);
     Q_INVOKABLE void addChecklist();
+    // A checklist with its name and items, in one change.
+    Q_INVOKABLE bool addChecklistWith(const QString &name, const QString &commaSeparated);
     Q_INVOKABLE void removeChecklist(int index);
 
     // The beats of a structure, in order. Each entry: `name`, `ref` (the
@@ -140,6 +156,14 @@ public:
     // frontmatter left out).
     Q_INVOKABLE QVariantList wordCounts() const;
 
+    // The beat names of a structure note's text.
+    static QStringList beatNamesIn(const QString &text);
+
+    // The folders, relative to the project, that hold its notes: one per
+    // kind of piece, and Structures. Empty while the project has no kinds,
+    // when every note in the folder is as much a part of it as any other.
+    QStringList noteFolders() const;
+
     // The folders directly in the project that hold notes, for choosing
     // which ones are kinds of piece. Each entry: `name`, `notes` (how many).
     // Hidden folders and Structures are left out.
@@ -148,6 +172,9 @@ public:
 signals:
     void folderChanged();
     void changed();
+    // A change that was not made, or not made everywhere, and why: to show
+    // where the writer is looking.
+    void problem(const QString &message);
 
 private:
     struct Private;
@@ -158,4 +185,5 @@ private:
     QString m_folder;
     QString m_name;
     int m_revision = 0;
+    bool m_loading = false;
 };

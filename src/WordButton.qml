@@ -18,8 +18,16 @@ Item {
     // Longer words are cut short with an ellipsis; 0 for no limit.
     property real maxWidth: 0
     readonly property bool hovered: hover.hovered
+    // Lit as when pointed at: by the pointer, or by Tab having come to it.
+    readonly property bool lit: (hover.hovered || activeFocus) && enabled
 
     signal clicked()
+
+    // Reached with Tab and pressed with Enter or Space, as well as clicked.
+    activeFocusOnTab: true
+    Keys.onReturnPressed: clicked()
+    Keys.onEnterPressed: clicked()
+    Keys.onSpacePressed: clicked()
 
     implicitWidth: label.width + app.scaledSize(12)
     implicitHeight: label.implicitHeight + app.scaledSize(6)
@@ -28,7 +36,7 @@ Item {
         anchors.fill: parent
         radius: control.app.scaledSize(4)
         color: control.app.panelColor
-        visible: hover.hovered && control.enabled
+        visible: control.lit
     }
 
     Text {
@@ -37,8 +45,8 @@ Item {
         width: control.maxWidth > 0 ? Math.min(implicitWidth, control.maxWidth) : implicitWidth
         text: control.text
         elide: Text.ElideRight
-        color: control.active || (hover.hovered && control.enabled) ? control.app.textColor : control.app.mutedColor
-        opacity: control.active || (hover.hovered && control.enabled) ? 0.95 : control.restOpacity
+        color: control.active || control.lit ? control.app.textColor : control.app.mutedColor
+        opacity: control.active || control.lit ? 0.95 : control.restOpacity
         font.family: control.family
         font.pixelSize: control.app.scaledSize(control.pixelSize)
         font.bold: control.strong

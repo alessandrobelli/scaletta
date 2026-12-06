@@ -129,6 +129,10 @@ public:
     Q_INVOKABLE void printDocument();
     Q_INVOKABLE void copyAsHtml();
     Q_INVOKABLE void newWindow();
+    // A text in every language the app speaks, the English first: to know
+    // again something the app named itself when the project was set up in
+    // another language.
+    Q_INVOKABLE QStringList translationsOf(const QString &text) const;
     Q_INVOKABLE QString clipboardUrl() const;
     Q_INVOKABLE QString clipboardText() const;
     Q_INVOKABLE QString documentText() const { return currentDocumentText(); }
@@ -189,6 +193,10 @@ private:
     QString hiddenPrefix() const;
     QString fullDocumentText() const;
     void trackStructure();
+    void rememberStructureEdit(const QString &path, const QStringList &beats);
+    void forgetStructureEdit(const QString &path);
+    void finishStructureEdits();
+    bool savesAsItIs(bool unchanged, bool utf8, bool mark, bool windowsEndings, bool plainEndings) const;
     void adoptProjectRewrite();
 
     void loadDocumentText(const QString &text);
@@ -277,6 +285,13 @@ private:
     bool m_frontAdded = false;
     // What the file held before the text on screen, as last read or written.
     QString m_knownPrefix;
+    // The hidden part as last known from disk, kept past an outside change.
+    QString m_priorPrefix;
+    bool m_hasPriorPrefix = false;
+    // The form the open piece is saved back in.
+    bool m_keepMark = false;
+    bool m_keepWindowsEndings = false;
+    QString m_structurePath;
     // The structure note on screen and its beats when it was opened.
     QString m_structureName;
     QStringList m_structureBeats;

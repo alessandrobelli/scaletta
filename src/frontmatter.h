@@ -23,9 +23,11 @@ struct Parts {
     QString body;
 };
 
-// A block is recognised only when the text starts with a `---` line and a
-// later line is `---` or `...`. Otherwise `has` is false and the body is
-// the whole text.
+// A block is recognised only when the text starts with a `---` line, a
+// later line is `---` or `...`, and what stands between them reads as
+// fields (`key:` lines and what belongs to them). Prose between two rules
+// is prose: `has` is false and the body is the whole text, so a note that
+// opens with a rule is never half hidden.
 Parts split(const QString &text);
 
 // The inverse of split(): join(split(text)) == text for every text. When
@@ -35,8 +37,9 @@ QString join(const Parts &parts);
 
 // The values of a list key. Reads the block form (`key:` followed by
 // `  - value` lines), the flow form (`key: [a, b]`) and a single scalar
-// (`key: value`, one item). Quotes around a value are removed. Empty when
-// the key is absent or has no value.
+// (`key: value`, one item). The key may be quoted or followed by a space
+// before its colon. Quotes around a value are removed and the escapes of a
+// double-quoted one are read. Empty when the key is absent or has no value.
 QStringList list(const QString &yaml, const QString &key);
 
 // The block with the key set to the values, written in block form. The
@@ -45,6 +48,11 @@ QStringList list(const QString &yaml, const QString &key);
 // `: `, ` #`, starting with a symbol such as `[`, `{`, `*`, `&`, `!`, `|`,
 // `>`, `'`, `"`, `%`, `@`, `-`, or with leading or trailing spaces) are
 // double-quoted. No other line changes.
+//
+// A key written in a way this does not fully read (comments among its
+// lines, maps or nested lists as items, block scalars) is left exactly as
+// it is, and so is an empty key: the block comes back unchanged, which the
+// caller can tell by comparing.
 QString setList(const QString &yaml, const QString &key, const QStringList &values);
 
 // The block with one key's name changed and its value lines left alone.

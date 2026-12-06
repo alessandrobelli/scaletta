@@ -9,6 +9,8 @@ Flickable {
 
     property var app
     property var project
+    // The part the second question sets: the one being looked at.
+    property int part: 0
 
     signal writeRequested()
     signal folderRequested()
@@ -16,24 +18,36 @@ Flickable {
     signal finished(int kind)
 
     // Kinds of piece to start from when the folder has none to offer.
-    readonly property var starterKinds: ["Quests", "Chapters", "Scenes", "Characters", "Notes"]
+    // In the writer's language: they become folder and tab names.
+    readonly property var starterKinds: [qsTr("Quests"), qsTr("Chapters"), qsTr("Scenes"), qsTr("Characters"), qsTr("Notes")]
+    // `known` is the name in every language: a project set up in one
+    // language is still recognised when the app speaks another.
     readonly property var starterLists: [
         { name: qsTr("Senses"), items: qsTr("sight, sound, touch, smell, taste"),
-          why: qsTr("which senses a piece speaks to") },
+          why: qsTr("which senses a piece speaks to"), known: lowered(backend.translationsOf("Senses")) },
         { name: qsTr("Stage"), items: qsTr("idea, draft, revised, done"),
-          why: qsTr("how far along a piece is") }
+          why: qsTr("how far along a piece is"), known: lowered(backend.translationsOf("Stage")) }
     ]
+    // The tab names of kinds unticked here, by folder: ticking one again
+    // brings back the name it was given, not the folder's.
+    property var keptNames: ({})
 
-    readonly property int revision: project ? project.revision : 0
-    readonly property var kinds: { revision; return project.kinds; }
-    readonly property var lists: { revision; return project.checklists; }
-    readonly property var found: { revision; return project.folders(); }
-    readonly property var structures: { revision; return project.structures; }
-    readonly property string structure: {
-        revision;
-        var parts = project.parts;
-        return parts.length > 0 ? parts[0].structure : "";
+    function lowered(names) {
+        var out = [];
+        for (var i = 0; i < names.length; ++i)
+            out.push(names[i].toLowerCase());
+        return out;
     }
+
+    // Read only while the guide is up: listing the folders goes to disk.
+    readonly property int revision: visible && project ? project.revision : -1
+    readonly property var kinds: revision < 0 ? [] : project.kinds
+    readonly property var lists: revision < 0 ? [] : project.checklists
+    readonly property var found: revision < 0 ? [] : project.folders()
+    readonly property var structures: revision < 0 ? [] : project.structures
+    readonly property var parts: revision < 0 ? [] : project.parts
+    readonly property int shownPart: Math.max(0, Math.min(part, parts.length - 1))
+    readonly property string structure: parts.length > 0 ? parts[shownPart].structure : ""
     // Folders offered to start in: the usual ones the project does not have.
     readonly property var starters: {
         var offered = [];
@@ -66,34 +80,42 @@ Flickable {
 
     function toggleKind(folder) {
         var index = kindFor(folder);
+        var key = folder.toLowerCase();
         if (index >= 0) {
+            var kept = keptNames;
+            kept[key] = kinds[index].name;
+            keptNames = kept;
             project.removeKind(index);
             return;
         }
-        project.addKind();
-        var added = project.kinds.length - 1;
-        project.setKindFolder(added, folder);
-        project.setKindName(added, tabName(folder));
+        project.addKindFor(folder, keptNames[key] || tabName(folder));
     }
 
-    function listFor(name) {
+    // The project's list that is this starter, under its name in any language.
+    function listFor(starter) {
         for (var i = 0; i < lists.length; ++i) {
-            if (lists[i].name.toLowerCase() === name.toLowerCase())
+            var name = lists[i].name.toLowerCase();
+            if (name === starter.name.toLowerCase() || starter.known.indexOf(name) >= 0)
+                return i;
+        }
+        return -1;
+    }
+
+    function listNamed(name) {
+        for (var i = 0; i < lists.length; ++i) {
+            if (lists[i].name === name)
                 return i;
         }
         return -1;
     }
 
     function toggleList(starter) {
-        var index = listFor(starter.name);
+        var index = listFor(starter);
         if (index >= 0) {
             project.removeChecklist(index);
             return;
         }
-        project.addChecklist();
-        var added = project.checklists.length - 1;
-        project.setChecklistItems(added, starter.items);
-        project.setChecklistName(added, starter.name);
+        project.addChecklistWith(starter.name, starter.items);
     }
 
     contentWidth: width
@@ -150,6 +172,11 @@ Flickable {
 
         width: page.width
         height: guide.app.scaledSize(30)
+        // Reached with Tab, answered with Enter or Space.
+        activeFocusOnTab: true
+        Keys.onReturnPressed: toggled()
+        Keys.onEnterPressed: toggled()
+        Keys.onSpacePressed: toggled()
 
         Rectangle {
             anchors.fill: parent
@@ -157,7 +184,7 @@ Flickable {
             anchors.rightMargin: -guide.app.scaledSize(8)
             radius: guide.app.scaledSize(4)
             color: guide.app.panelColor
-            visible: choiceHover.hovered
+            visible: choiceHover.hovered || choice.activeFocus
         }
         Text {
             id: choiceBox
@@ -190,7 +217,11 @@ Flickable {
             font.pixelSize: guide.app.scaledSize(11)
         }
         HoverHandler { id: choiceHover; cursorShape: Qt.PointingHandCursor }
-        TapHandler { onTapped: choice.toggled() }
+        // A double press is one answer, not an answer and its undoing:
+        // only the first press of a run counts.
+        TapHandler {
+            onTapped: if (tapCount === 1) choice.toggled()
+        }
     }
 
     Column {
@@ -304,6 +335,11 @@ Flickable {
             Say {
                 text: qsTr("A structure is a list of beats to place your pieces on. It shows as a thin strip above the text and never writes anything for you. Start with one; a story in several parts, each with its own structure, is set in Settings.")
             }
+            Say {
+                // A story already in parts: say which one this answer sets.
+                visible: guide.parts.length > 1
+                text: visible ? qsTr("This story has several parts. The answer here sets “%1”, the part you were on.").arg(guide.parts[guide.shownPart].name) : ""
+            }
             Repeater {
                 model: guide.structures
                 Choice {
@@ -315,7 +351,8 @@ Flickable {
                     note: qsTr("%n beats", "", modelData.beats) + (modelData.about.length > 0 ? " · " + modelData.about : "")
                     onToggled: {
                         var name = modelData.name;
-                        Qt.callLater(function() { guide.project.setPartStructure(0, name); });
+                        var part = guide.shownPart;
+                        Qt.callLater(function() { guide.project.setPartStructure(part, name); });
                     }
                 }
             }
@@ -329,9 +366,11 @@ Flickable {
                 Choice {
                     required property var modelData
                     objectName: "guideListChoice"
-                    on: guide.listFor(modelData.name) >= 0
-                    name: modelData.name
-                    note: modelData.items + " · " + modelData.why
+                    // Shown as the project has it, when it does.
+                    readonly property int listIndex: guide.listFor(modelData)
+                    on: listIndex >= 0
+                    name: listIndex >= 0 ? guide.lists[listIndex].name : modelData.name
+                    note: (listIndex >= 0 ? guide.lists[listIndex].itemsText : modelData.items) + " · " + modelData.why
                     onToggled: {
                         var starter = modelData;
                         Qt.callLater(function() { guide.toggleList(starter); });
@@ -341,8 +380,10 @@ Flickable {
             Repeater {
                 // Lists the project already has that are not starters.
                 model: guide.lists.filter(function(list) {
+                    var name = list.name.toLowerCase();
                     for (var i = 0; i < guide.starterLists.length; ++i) {
-                        if (guide.starterLists[i].name.toLowerCase() === list.name.toLowerCase())
+                        if (guide.starterLists[i].name.toLowerCase() === name
+                                || guide.starterLists[i].known.indexOf(name) >= 0)
                             return false;
                     }
                     return true;
@@ -354,7 +395,7 @@ Flickable {
                     note: modelData.itemsText
                     onToggled: {
                         var name = modelData.name;
-                        Qt.callLater(function() { guide.project.removeChecklist(guide.listFor(name)); });
+                        Qt.callLater(function() { guide.project.removeChecklist(guide.listNamed(name)); });
                     }
                 }
             }

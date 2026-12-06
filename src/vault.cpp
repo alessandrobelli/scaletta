@@ -99,7 +99,6 @@ Vault::Vault(QObject *parent, QSettings *settings)
             m_tabs.append(path);
     }
     m_currentTab = m_tabs.isEmpty() ? -1 : std::max(0, static_cast<int>(m_tabs.indexOf(currentPath)));
-    rescan();
 }
 
 Vault::~Vault() {
@@ -113,7 +112,7 @@ void Vault::setFolder(const QString &folder) {
         return;
     m_folder = cleaned;
     m_settings->setValue(folderSetting, m_folder);
-    rescan();
+    m_stale = true;
     emit folderChanged();
 }
 
@@ -121,10 +120,66 @@ QString Vault::folderName() const {
     return m_folder.isEmpty() ? QString() : QDir(m_folder).dirName();
 }
 
+void Vault::setScope(const QStringList &folders) {
+    QStringList cleaned;
+    for (const QString &folder : folders) {
+        const QString path = QDir::cleanPath(folder);
+        if (!path.isEmpty() && path != QLatin1String(".") && !cleaned.contains(path))
+            cleaned.append(path);
+    }
+    if (cleaned == m_scope)
+        return;
+    m_scope = cleaned;
+    m_stale = true;
+}
+
+QStringList Vault::notes() const {
+    ensureScanned();
+    return m_notes;
+}
+
+void Vault::ensureScanned() const {
+    if (m_stale)
+        const_cast<Vault *>(this)->rescan();
+}
+
 void Vault::rescan() {
+    m_stale = false;
     m_notes.clear();
     if (m_folder.isEmpty())
         return;
+
+    // With a scope there is nothing to walk: the folder itself and the
+    // scope's folders are listed, each on its own.
+    if (!m_scope.isEmpty()) {
+        const QDir root(m_folder);
+        QStringList folders = m_scope;
+        std::sort(folders.begin(), folders.end(), [](const QString &a, const QString &b) {
+            const auto depthA = a.count(QLatin1Char('/'));
+            const auto depthB = b.count(QLatin1Char('/'));
+            return depthA != depthB ? depthA < depthB : a.compare(b, Qt::CaseInsensitive) < 0;
+        });
+        folders.prepend(QString());
+        for (const QString &folder : std::as_const(folders)) {
+            // Hidden folders and linked ones are left out, as below.
+            bool skipped = false;
+            const QStringList steps = folder.split(QLatin1Char('/'), Qt::SkipEmptyParts);
+            QString walked = m_folder;
+            for (const QString &step : steps) {
+                walked += QLatin1Char('/') + step;
+                if (step.startsWith(QLatin1Char('.')) || QFileInfo(walked).isSymLink())
+                    skipped = true;
+            }
+            if (skipped)
+                continue;
+            const QFileInfoList entries = QDir(walked).entryInfoList(QDir::Files, QDir::Name);
+            for (const QFileInfo &entry : entries) {
+                if (!entry.fileName().startsWith(QLatin1Char('.')) && isMarkdown(entry.fileName()))
+                    m_notes.append(root.relativeFilePath(entry.absoluteFilePath()));
+            }
+        }
+        return;
+    }
 
     // Hidden folders hold app state (.obsidian, .git, .trash), not notes.
     QStringList pending{m_folder};
@@ -191,6 +246,7 @@ int Vault::score(const QString &query, const QString &relativePath, QList<int> *
 }
 
 QVariantList Vault::search(const QString &query, int limit) const {
+    ensureScanned();
     struct Hit {
         QString relative;
         int score;
@@ -395,6 +451,7 @@ void Vault::noteOpened(const QString &path) {
         m_recent.removeLast();
     m_settings->setValue(recentSetting, m_recent);
     // A note created from the switcher joins the search right away.
+    ensureScanned();
     const QString relative = relativeToFolder(cleaned);
     if (!relative.isEmpty() && !m_notes.contains(relative) && isMarkdown(relative))
         m_notes.append(relative);

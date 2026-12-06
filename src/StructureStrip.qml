@@ -30,6 +30,10 @@ Item {
     signal newPieceRequested(string name, int beat)
 
     readonly property int revision: project ? project.revision : 0
+    readonly property int partCount: {
+        revision;
+        return project ? project.parts.length : 0;
+    }
     readonly property var partInfo: {
         revision;
         var parts = project ? project.parts : [];
@@ -93,6 +97,21 @@ Item {
     readonly property bool revealed: zone.hovered || nameField.activeFocus || coach
     property bool refShown: false
     property bool naming: false
+    // Left of this, the line above the bar belongs to something else.
+    property real tipClearX: -100000
+    // The beat whose + was pressed: the pointer may wander while the name
+    // is typed, and the piece still goes where it was asked for.
+    property int namingBeat: -2
+    // The name field is done with, one way or another: the keyboard goes
+    // back to the text.
+    signal namingDone()
+
+    function endNaming() {
+        naming = false;
+        nameField.text = "";
+        nameField.focus = false;
+        namingDone();
+    }
 
     onRevealedChanged: {
         if (!revealed) {
@@ -220,8 +239,11 @@ Item {
         }
 
         HoverTip {
+            id: beatTip
             app: strip.app
-            shown: barHover.hovered && strip.pointed > -2
+            // The row under the bar names the beat as well, so the label
+            // gives way where it would cover something.
+            shown: barHover.hovered && strip.pointed > -2 && x >= strip.tipClearX
             text: strip.label(strip.pointed)
             anchorX: strip.segmentCenter(strip.pointed)
             minX: 0
@@ -245,14 +267,23 @@ Item {
             WordButton {
                 app: strip.app
                 objectName: "stripPart"
+                // In a narrow window the pieces of the beat need the room
+                // more: the part's name goes first, then the structure's.
+                // Both are on the dashboard and in the settings as well.
+                visible: row.width >= strip.app.scaledSize(600)
+                // Pressing it goes to the next part, when there is one.
+                enabled: strip.partCount > 1
                 anchors.verticalCenter: parent.verticalCenter
+                maxWidth: Math.round(row.width * 0.16)
                 text: strip.partInfo.name
                 onClicked: strip.partRequested()
             }
             WordButton {
                 app: strip.app
                 objectName: "stripStructure"
+                visible: row.width >= strip.app.scaledSize(520)
                 anchors.verticalCenter: parent.verticalCenter
+                maxWidth: Math.round(row.width * 0.18)
                 text: strip.partInfo.structure
                 underlined: true
                 onClicked: strip.structureRequested()
@@ -262,20 +293,56 @@ Item {
                 objectName: "stripBeat"
                 anchors.verticalCenter: parent.verticalCenter
                 visible: strip.viewed > -2
+                maxWidth: Math.round(row.width * 0.22)
                 text: strip.label(strip.viewed)
                 strong: true
                 active: true
                 onClicked: strip.refShown = !strip.refShown
+            }
+            // A new piece starts on the beat being looked at. The + keeps
+            // its place before the pieces, however many the beat holds.
+            WordButton {
+                app: strip.app
+                objectName: "stripNew"
+                anchors.verticalCenter: parent.verticalCenter
+                visible: strip.viewed > -2 && !strip.naming
+                text: "+"
+                onClicked: {
+                    strip.namingBeat = strip.viewed;
+                    strip.naming = true;
+                    nameField.text = "";
+                    nameField.forceActiveFocus();
+                }
             }
         }
 
         ListView {
             id: pieceList
             objectName: "stripPieces"
-            anchors.left: names.right
-            anchors.right: move.visible ? move.left : parent.right
-            anchors.rightMargin: move.visible ? strip.app.scaledSize(8) : 0
+            x: names.width
+            // What is left between the names and the words on the right.
+            readonly property real room: Math.max(0, tail.x - x - strip.app.scaledSize(4))
+            readonly property bool crowded: count > 0 && contentWidth > room + 1
+            width: room
             height: parent.height
+            // Every piece is made at once, so the width is the real one.
+            cacheBuffer: 100000
+
+            function scrollTo(x) {
+                contentX = Math.max(0, Math.min(Math.max(0, contentWidth - width), x));
+            }
+            function page(direction) {
+                scrollTo(contentX + direction * Math.max(width * 0.8, strip.app.scaledSize(60)));
+            }
+            onModelChanged: contentX = 0
+
+            WheelHandler {
+                enabled: pieceList.crowded
+                onWheel: function(event) {
+                    var step = event.angleDelta.x !== 0 ? event.angleDelta.x : event.angleDelta.y;
+                    pieceList.scrollTo(pieceList.contentX - step);
+                }
+            }
             orientation: ListView.Horizontal
             clip: true
             visible: !strip.naming
@@ -291,19 +358,41 @@ Item {
                 active: modelData.path === strip.currentPath
                 onClicked: strip.pieceRequested(modelData.path)
             }
+        }
 
-            // A new piece starts on the beat being looked at.
-            footer: WordButton {
+        // More pieces than fit: an arrow at the end that has more, drawn
+        // over the list's edge so the row keeps its measure.
+        Rectangle {
+            visible: pieceList.visible && pieceList.crowded && pieceList.contentX > 0
+            x: pieceList.x
+            width: piecesBack.width
+            height: parent.height
+            color: strip.app.pageColor
+
+            WordButton {
+                id: piecesBack
                 app: strip.app
-                objectName: "stripNew"
-                height: pieceList.height
-                visible: strip.viewed > -2
-                text: "+"
-                onClicked: {
-                    strip.naming = true;
-                    nameField.text = "";
-                    nameField.forceActiveFocus();
-                }
+                objectName: "stripPiecesBack"
+                anchors.verticalCenter: parent.verticalCenter
+                text: "‹"
+                onClicked: pieceList.page(-1)
+            }
+        }
+        Rectangle {
+            visible: pieceList.visible && pieceList.crowded
+                     && pieceList.contentX < pieceList.contentWidth - pieceList.width - 1
+            x: pieceList.x + pieceList.width - width
+            width: piecesOn.width
+            height: parent.height
+            color: strip.app.pageColor
+
+            WordButton {
+                id: piecesOn
+                app: strip.app
+                objectName: "stripPiecesOn"
+                anchors.verticalCenter: parent.verticalCenter
+                text: "›"
+                onClicked: pieceList.page(1)
             }
         }
 
@@ -313,7 +402,7 @@ Item {
             objectName: "stripNewName"
             visible: strip.naming
             x: pieceList.x + strip.app.scaledSize(6)
-            width: strip.app.scaledSize(220)
+            width: Math.max(strip.app.scaledSize(60), Math.min(strip.app.scaledSize(220), row.width - x))
             anchors.verticalCenter: parent.verticalCenter
             color: strip.app.textColor
             selectionColor: strip.app.selectionFill
@@ -323,12 +412,23 @@ Item {
             clip: true
             onAccepted: {
                 var name = text.trim();
-                var beat = strip.viewed;
-                strip.naming = false;
+                var beat = strip.namingBeat;
+                strip.endNaming();
                 if (name.length > 0)
                     strip.newPieceRequested(name, beat);
             }
-            Keys.onEscapePressed: strip.naming = false
+            Keys.onEscapePressed: strip.endNaming()
+            // Left some other way, by a click in the text: not kept waiting
+            // out of sight for the next keys.
+            onActiveFocusChanged: {
+                if (activeFocus)
+                    return;
+                // Another window coming forward is not leaving the field.
+                Qt.callLater(function() {
+                    if (!nameField.activeFocus && strip.naming && strip.app.active)
+                        strip.endNaming();
+                });
+            }
 
             Text {
                 visible: nameField.text.length === 0
@@ -339,18 +439,23 @@ Item {
             }
         }
 
-        WordButton {
-            id: move
-            app: strip.app
-            objectName: "stripMove"
+        Row {
+            id: tail
             anchors.right: parent.right
-            anchors.verticalCenter: parent.verticalCenter
-            visible: strip.currentBeat > -2 && strip.viewed > -2 && strip.viewed !== strip.currentBeat
-                         && !strip.naming
-            maxWidth: strip.app.scaledSize(260)
-            text: strip.viewed === -1 ? qsTr("take %1 off").arg(strip.currentTitle)
-                                      : qsTr("move %1 here").arg(strip.currentTitle)
-            onClicked: strip.moveRequested(strip.viewed)
+            height: parent.height
+
+            WordButton {
+                id: move
+                app: strip.app
+                objectName: "stripMove"
+                anchors.verticalCenter: parent.verticalCenter
+                visible: strip.currentBeat > -2 && strip.viewed > -2 && strip.viewed !== strip.currentBeat
+                             && !strip.naming
+                maxWidth: Math.min(strip.app.scaledSize(260), Math.round(row.width * 0.26))
+                text: strip.viewed === -1 ? qsTr("take %1 off").arg(strip.currentTitle)
+                                          : qsTr("move %1 here").arg(strip.currentTitle)
+                onClicked: strip.moveRequested(strip.viewed)
+            }
         }
     }
 
@@ -362,7 +467,9 @@ Item {
         visible: strip.revealed && text.length > 0
         text: strip.refShown && strip.viewed >= 0 && strip.viewed < strip.beats.length
             ? strip.beats[strip.viewed].ref
-            : (strip.coach ? qsTr("Point at a beat, then press “move … here” to place this piece. + starts a new one there.") : "")
+            : (!strip.coach ? ""
+               : strip.currentBeat > -2 ? qsTr("Point at a beat, then press “move … here” to place this piece. + starts a new one there.")
+                                        : qsTr("Point at a beat and press + to start a piece there."))
         elide: Text.ElideRight
         color: strip.app.mutedColor
         opacity: 0.8

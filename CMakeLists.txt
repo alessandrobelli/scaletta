@@ -34,17 +34,29 @@ add_executable(omawrite_tests tests/omawrite_tests.cpp)
 target_link_libraries(omawrite_tests PRIVATE omawrite_core Qt6::Test Qt6::GuiPrivate)
 add_test(NAME omawrite_tests COMMAND omawrite_tests)
 # An empty platform theme keeps tests independent of the host desktop theme.
+# No session bus keeps them off the desktop of whoever runs them: a save or
+# open dialog asked of the real bus would open on that person's screen.
 set_tests_properties(omawrite_tests PROPERTIES
-  ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QPA_PLATFORMTHEME=")
+  ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QPA_PLATFORMTHEME=;DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent")
 
 add_executable(project_tests tests/project_tests.cpp)
 target_link_libraries(project_tests PRIVATE omawrite_core Qt6::Test)
 add_test(NAME project_tests COMMAND project_tests)
 set_tests_properties(project_tests PROPERTIES
-  ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QPA_PLATFORMTHEME=")
+  ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QPA_PLATFORMTHEME=;DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent")
 
 add_executable(piece_tests tests/piece_tests.cpp)
 target_link_libraries(piece_tests PRIVATE omawrite_core Qt6::Test)
 add_test(NAME piece_tests COMMAND piece_tests)
 set_tests_properties(piece_tests PROPERTIES
-  ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QPA_PLATFORMTHEME=")
+  ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QPA_PLATFORMTHEME=;DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent")
+
+# Cases from an adversarial review of everything that rewrites the writer's
+# files: each one is a way a note was once lost or changed without asking.
+foreach(suite project_safety_tests piece_safety_tests)
+  add_executable(${suite} tests/${suite}.cpp)
+  target_link_libraries(${suite} PRIVATE omawrite_core Qt6::Test)
+  add_test(NAME ${suite} COMMAND ${suite})
+  set_tests_properties(${suite} PROPERTIES TIMEOUT 120
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QPA_PLATFORMTHEME=;DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent")
+endforeach()

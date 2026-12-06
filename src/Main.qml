@@ -21,6 +21,17 @@ ApplicationWindow {
     property string page: "doc"
     // The part of the story the strip and the dashboard show.
     property int partIndex: 0
+    // The name of the part being looked at, to find it again when parts
+    // above it come or go.
+    property string partName: ""
+    property int waitingKind: -1
+    onShownPartChanged: rememberPart()
+    function rememberPart() {
+        var parts = project.parts;
+        partName = shownPart < parts.length ? parts[shownPart].name : "";
+    }
+    // What changed in the folder while another window was in front.
+    onActiveChanged: if (active && project.enabled) project.check()
     readonly property int shownPart: {
         project.revision;
         return Math.max(0, Math.min(partIndex, project.parts.length - 1));
@@ -36,11 +47,43 @@ ApplicationWindow {
     // document, except on a kind with no pieces yet, which has none to show.
     property int kindTab: -1
     onDocKindChanged: kindTab = docKind
+    // A kind removed in the settings leaves no tab to be on.
+    Connections {
+        target: win.project
+        function onChanged() {
+            if (win.kindTab >= win.project.kinds.length)
+                win.kindTab = win.docKind;
+            // The part looked at is the same part after another was added
+            // or removed above it. A part no longer found was renamed (its
+            // place stands) or removed (the nearest one shows).
+            var parts = win.project.parts;
+            if (win.partName.length > 0
+                    && (win.partIndex >= parts.length || parts[win.partIndex].name !== win.partName)) {
+                for (var i = 0; i < parts.length; ++i) {
+                    if (parts[i].name === win.partName) {
+                        win.partIndex = i;
+                        break;
+                    }
+                }
+            }
+            win.rememberPart();
+            if (win.waitingKind >= 0 && !win.project.loading) {
+                var kind = win.waitingKind;
+                win.waitingKind = -1;
+                if (win.page === "doc" && win.kindTab === kind && !win.pieceOpen)
+                    win.showKind(kind);
+            }
+        }
+    }
     // Where each tab was last, to come back to.
     property var lastPieces: ({})
     property string lastWritePath: ""
     readonly property bool pieceView: page === "doc" && kindTab >= 0
     readonly property bool pieceOpen: pieceView && docKind === kindTab
+    // The document is on screen. When it is not (another page, or a kind
+    // with no piece yet), no key may reach it: it would be written into,
+    // unseen, and saved.
+    readonly property bool editing: page === "doc" && (kindTab < 0 || pieceOpen)
     // The strip takes its room from the top of the writing area.
     readonly property int topInset: pieceView ? footerHeight + scaledSize(70) : footerHeight
     readonly property var modeTabs: {
@@ -147,9 +190,16 @@ ApplicationWindow {
     // The dashboard and the settings read the files, so what is on screen
     // is saved before either shows.
     function showPage(name) {
+        // A field being typed in on the page that goes is finished with
+        // first, and the keyboard taken off what will be out of sight.
+        if (name !== page)
+            win.contentItem.forceActiveFocus();
         if (name !== "doc") {
             backend.flushAutoSave();
             backend.settleStructureEdit();
+            // What was added or removed in the folder from outside.
+            if (project.enabled)
+                project.check();
         }
         // Leaving the guide any way at all is having seen it.
         if (page === "guide" && name !== "guide")
@@ -168,7 +218,9 @@ ApplicationWindow {
             editor.forceActiveFocus();
             return;
         }
-        if (lastWritePath.length > 0 && vault.indexOfTab(lastWritePath) >= 0) {
+        // Not a note that has become a piece since: that is its kind's.
+        if (lastWritePath.length > 0 && project.kindOf(lastWritePath) < 0
+                && vault.indexOfTab(lastWritePath) >= 0) {
             openInTab(lastWritePath, false, false);
             return;
         }
@@ -189,6 +241,7 @@ ApplicationWindow {
             editor.forceActiveFocus();
             return;
         }
+        project.check();
         var list = project.pieces(kind, shownPart);
         var path = lastPieces[kind] || "";
         var known = false;
@@ -198,9 +251,16 @@ ApplicationWindow {
         }
         if (!known)
             path = list.length > 0 ? list[0].path : "";
-        kindTab = kind;
+        // A kind with pieces shows when its piece opens: the tab follows
+        // the document, so a "no, stay" to unsaved changes leaves the tab
+        // where it was too. Only a kind with nothing in it is gone to bare.
         if (path.length > 0)
             openPiece(path);
+        else
+            kindTab = kind;
+        // Asked for while the pieces were still being read: once they are
+        // in, the kind opens its piece after all.
+        waitingKind = project.loading ? kind : -1;
     }
 
     // Pieces follow one another in a single tab rather than piling up.
@@ -215,11 +275,14 @@ ApplicationWindow {
     }
 
     function newPiece(name, beat) {
+        // With the fields showing a piece is plain text, and cannot be
+        // placed: the new one would be left off its beat.
+        if (backend.showFields)
+            backend.showFields = false;
         var path = project.createPiece(kindTab, name);
-        if (path.length === 0) {
-            backend.setStatus(qsTr("Could not create %1.").arg(name));
+        // The project has said why, where the status is read.
+        if (path.length === 0)
             return;
-        }
         openPiece(path);
         if (beat >= 0 && docPath === path)
             movePiece(beat);
@@ -238,12 +301,27 @@ ApplicationWindow {
 
     // A structure is a note like any other, and is edited as one.
     function openStructureNote(path, name) {
-        if (path.length === 0) {
-            backend.setStatus(qsTr("Could not create %1.").arg(name));
+        if (path.length === 0)
             return;
-        }
-        page = "doc";
+        showPage("doc");
         openInTab(path, false, false);
+    }
+
+    // A structure made from a part's list is meant for that part. It is
+    // given to it at once when nothing would be moved off its beats by
+    // that; a part with placed pieces is left to the writer to switch.
+    function createStructure(name, part) {
+        var path = project.createStructure(name);
+        if (path.length === 0)
+            return;
+        var made = path.replace(/^.*\//, "").replace(/\.md$/i, "");
+        var known = part >= 0 && part < project.parts.length;
+        var given = known && project.placedCount(part).placed === 0;
+        if (given)
+            project.setPartStructure(part, made);
+        openStructureNote(path, name);
+        if (known && !given)
+            backend.setStatus(qsTr("%1 is made. Write its beats, then choose it for %2.").arg(made).arg(project.parts[part].name));
     }
 
     function rememberDocument() {
@@ -268,6 +346,7 @@ ApplicationWindow {
         if (!backend.modified) {
             backend.open(url);
             syncCurrentTab();
+            showPage("doc");
             return;
         }
         pendingOpenUrl = url;
@@ -410,6 +489,9 @@ ApplicationWindow {
         vault.currentTab = vault.indexOfTab(path);
         vault.noteOpened(path);
         restoreView(path);
+        // A note asked for from the dashboard, the settings or the guide
+        // is shown, not loaded behind them.
+        showPage("doc");
         editor.forceActiveFocus();
     }
 
@@ -637,29 +719,34 @@ ApplicationWindow {
 
     Shortcut {
         sequence: "Ctrl+H"
+        enabled: win.editing
         onActivated: win.openSearch(true)
     }
 
     Shortcut {
         sequence: "Ctrl+B"
+        enabled: win.editing
         context: Qt.WindowShortcut
         onActivated: editor.wrapSelection("**")
     }
 
     Shortcut {
         sequence: "Ctrl+I"
+        enabled: win.editing
         context: Qt.WindowShortcut
         onActivated: editor.wrapSelection("*")
     }
 
     Shortcut {
         sequence: "Ctrl+Shift+X"
+        enabled: win.editing
         context: Qt.WindowShortcut
         onActivated: editor.wrapSelection("~~")
     }
 
     Shortcut {
         sequence: "Ctrl+K"
+        enabled: win.editing
         context: Qt.WindowShortcut
         onActivated: editor.insertLink()
     }
@@ -705,7 +792,7 @@ ApplicationWindow {
 
     Shortcut {
         sequence: "Ctrl+W"
-        enabled: vault.enabled
+        enabled: vault.enabled && win.page === "doc"
         onActivated: win.closeCurrentTab(false)
     }
 
@@ -737,9 +824,17 @@ ApplicationWindow {
         model: 9
         delegate: Shortcut {
             required property int index
-            enabled: index < win.modeTabs.length
+            // Always taken, so a number past the last tab is not typed
+            // into the text instead.
             sequence: "Alt+" + (index + 1)
-            onActivated: win.activateMode(win.modeTabs[index])
+            onActivated: {
+                var tabs = win.modeTabs;
+                // With more tabs than digits, the last two digits are the
+                // last two tabs, so the dashboard and the settings keep a key.
+                var at = tabs.length > 9 && index >= 7 ? tabs.length - (9 - index) : index;
+                if (at < tabs.length)
+                    win.activateMode(tabs[at]);
+            }
         }
     }
 
@@ -777,18 +872,21 @@ ApplicationWindow {
 
     Shortcut {
         sequence: "Ctrl+Z"
+        enabled: win.editing
         context: Qt.WindowShortcut
         onActivated: editor.undo()
     }
 
     Shortcut {
         sequences: ["Ctrl+Shift+Z", "Ctrl+Y"]
+        enabled: win.editing
         context: Qt.WindowShortcut
         onActivated: editor.redo()
     }
 
     Shortcut {
         sequence: "Ctrl+F"
+        enabled: win.editing
         onActivated: win.openSearch(false)
     }
 
@@ -961,7 +1059,10 @@ ApplicationWindow {
             // scrolled text never runs under the footer buttons, status, or
             // word count, and stops just as far short of the top edge.
             anchors.topMargin: win.topInset
-            visible: win.page === "doc" && (win.kindTab < 0 || win.pieceOpen)
+            visible: win.editing
+            // Out of sight is out of reach: a hidden item keeps the
+            // keyboard, a disabled one cannot.
+            enabled: win.editing
             anchors.bottomMargin: win.footerHeight
             clip: true
             contentWidth: width
@@ -1714,7 +1815,9 @@ ApplicationWindow {
                 font.pixelSize: win.scaledSize(11)
                 visible: text !== ""
                 elide: Text.ElideRight
-                width: Math.min(360, win.width / 3)
+                // As long as it needs, up to where the word count starts.
+                width: Math.min(implicitWidth, Math.max(win.scaledSize(120),
+                                                        win.width - footerStatus.x - x - wordCountLabel.width - 36))
                 anchors.verticalCenter: parent.verticalCenter
             }
         }
@@ -1744,6 +1847,7 @@ ApplicationWindow {
         }
 
         Label {
+            id: wordCountLabel
             anchors.right: parent.right
             anchors.bottom: parent.bottom
             anchors.rightMargin: 12
@@ -1814,9 +1918,14 @@ ApplicationWindow {
                 objectName: "tabBar"
                 anchors.top: parent.top
                 anchors.topMargin: win.scaledSize(6)
-                anchors.horizontalCenter: parent.horizontalCenter
-                // Centred between the mode tabs and their mirror image.
-                width: Math.min(contentWidth, Math.max(120, win.width - 48 - 2 * (modeRow.width + 12)))
+                // Centred between the mode tabs and their mirror image while
+                // there is room for that; beside the mode tabs when not, so
+                // the two never share the same stretch of the top line.
+                readonly property real centredRoom: win.width - 48 - 2 * (modeRow.width + 12)
+                readonly property real besideRoom: win.width - (modeRow.x + modeRow.width + 12) - 12
+                readonly property bool centred: centredRoom >= Math.min(contentWidth, win.scaledSize(240))
+                x: centred ? Math.round((parent.width - width) / 2) : modeRow.x + modeRow.width + 12
+                width: Math.max(0, Math.min(contentWidth, centred ? centredRoom : besideRoom))
                 height: win.scaledSize(30)
                 orientation: ListView.Horizontal
                 spacing: win.scaledSize(4)
@@ -1892,6 +2001,11 @@ ApplicationWindow {
         // The ways to look at the project, as bare words in the corner:
         // plain writing, one tab per kind of piece, the dashboard, and the
         // settings.
+        //
+        // Write stands first and Dashboard and Settings last, always in
+        // reach. The kinds between them give way when the window is narrow
+        // or the kinds are many: a long name is cut short, and past that
+        // the kinds scroll between two small arrows.
         Row {
             id: modeRow
             objectName: "modeTabs"
@@ -1899,17 +2013,129 @@ ApplicationWindow {
             y: Math.round((win.footerHeight - height) / 2) + 1
             z: 10
 
-            Repeater {
-                model: win.modeTabs
+            readonly property var kindTabs: win.modeTabs.filter(function(tab) { return tab.mode === "kind"; })
+            readonly property var lastTabs: win.modeTabs.filter(function(tab) {
+                return tab.mode !== "kind" && tab.mode !== "write";
+            })
+            // What the kinds may take: the window less the fixed tabs.
+            readonly property real room: win.width - 2 * x - writeTab.width - lastRow.width
+            readonly property bool crowded: kindRow.width > room
 
-                WordButton {
-                    required property var modelData
-                    app: win
-                    objectName: "modeTab"
-                    text: modelData.label
-                    active: win.modeActive(modelData)
-                    restOpacity: 0.55
-                    onClicked: win.activateMode(modelData)
+            WordButton {
+                id: writeTab
+                app: win
+                objectName: "modeTab"
+                text: win.modeTabs[0].label
+                active: win.modeActive(win.modeTabs[0])
+                restOpacity: 0.55
+                onClicked: win.activateMode(win.modeTabs[0])
+            }
+
+            WordButton {
+                id: kindsBack
+                app: win
+                objectName: "kindsBack"
+                visible: modeRow.crowded
+                enabled: kindFlick.contentX > 0
+                opacity: enabled ? 1 : 0.35
+                text: "‹"
+                restOpacity: 0.55
+                onClicked: kindFlick.page(-1)
+            }
+
+            Flickable {
+                id: kindFlick
+                objectName: "kindTabs"
+                width: Math.max(0, modeRow.crowded ? modeRow.room - kindsBack.width - kindsOn.width : kindRow.width)
+                height: kindRow.height
+                contentWidth: kindRow.width
+                contentHeight: height
+                clip: true
+                interactive: modeRow.crowded
+                flickableDirection: Flickable.HorizontalFlick
+                boundsBehavior: Flickable.StopAtBounds
+
+                function scrollTo(x) {
+                    contentX = Math.max(0, Math.min(Math.max(0, contentWidth - width), x));
+                }
+                function page(direction) {
+                    scrollTo(contentX + direction * Math.max(width * 0.8, win.scaledSize(60)));
+                }
+                // The lit tab is never left out of sight.
+                function reveal() {
+                    if (win.kindTab < 0 || win.kindTab >= kindTabsRepeater.count)
+                        return;
+                    var tab = kindTabsRepeater.itemAt(win.kindTab);
+                    if (!tab)
+                        return;
+                    if (tab.x < contentX)
+                        scrollTo(tab.x);
+                    else if (tab.x + tab.width > contentX + width)
+                        scrollTo(tab.x + tab.width - width);
+                }
+                onWidthChanged: Qt.callLater(reveal)
+
+                Connections {
+                    target: win
+                    function onKindTabChanged() { Qt.callLater(kindFlick.reveal); }
+                }
+
+                Row {
+                    id: kindRow
+
+                    Repeater {
+                        id: kindTabsRepeater
+                        model: modeRow.kindTabs
+
+                        WordButton {
+                            required property var modelData
+                            app: win
+                            objectName: "modeTab"
+                            text: modelData.label
+                            maxWidth: win.scaledSize(150)
+                            active: win.modeActive(modelData)
+                            restOpacity: 0.55
+                            onClicked: win.activateMode(modelData)
+                        }
+                    }
+                }
+
+                WheelHandler {
+                    enabled: modeRow.crowded
+                    onWheel: function(event) {
+                        var step = event.angleDelta.x !== 0 ? event.angleDelta.x : event.angleDelta.y;
+                        kindFlick.scrollTo(kindFlick.contentX - step);
+                    }
+                }
+            }
+
+            WordButton {
+                id: kindsOn
+                app: win
+                objectName: "kindsOn"
+                visible: modeRow.crowded
+                enabled: kindFlick.contentX < kindFlick.contentWidth - kindFlick.width - 1
+                opacity: enabled ? 1 : 0.35
+                text: "›"
+                restOpacity: 0.55
+                onClicked: kindFlick.page(1)
+            }
+
+            Row {
+                id: lastRow
+
+                Repeater {
+                    model: modeRow.lastTabs
+
+                    WordButton {
+                        required property var modelData
+                        app: win
+                        objectName: "modeTab"
+                        text: modelData.label
+                        active: win.modeActive(modelData)
+                        restOpacity: 0.55
+                        onClicked: win.activateMode(modelData)
+                    }
                 }
             }
         }
@@ -1937,19 +2163,23 @@ ApplicationWindow {
             accent: backend.stripColor
             coach: {
                 win.project.revision;
-                return win.pieceView && win.project.placedCount(win.shownPart).placed === 0;
+                return win.pieceView && !win.project.loading
+                    && win.project.placedCount(win.shownPart).placed === 0;
             }
             onPieceRequested: function(path) { win.openPiece(path); }
             onStructureRequested: win.pickStructure(win.shownPart)
             onPartRequested: win.cyclePart()
             onMoveRequested: function(beat) { win.movePiece(beat); }
             onNewPieceRequested: function(name, beat) { win.newPiece(name, beat); }
+            onNamingDone: editor.forceActiveFocus()
+            // The label over a beat keeps off the tabs on the same line.
+            tipClearX: modeRow.x + modeRow.width + win.scaledSize(8) - x
         }
 
         // A kind with nothing in its folder yet.
         Label {
             objectName: "emptyKind"
-            visible: win.pieceView && !win.pieceOpen
+            visible: win.pieceView && !win.pieceOpen && !win.project.loading
             anchors.centerIn: parent
             text: qsTr("Nothing here yet. Point at the strip and press + to start a piece.")
             color: win.mutedColor
@@ -1995,6 +2225,7 @@ ApplicationWindow {
             app: win
             project: win.project
             visible: win.page === "guide"
+            part: win.shownPart
             anchors.fill: parent
             anchors.topMargin: win.footerHeight
             anchors.bottomMargin: win.footerHeight
@@ -2005,6 +2236,43 @@ ApplicationWindow {
                     win.showKind(kind);
                 else
                     win.showPage("doc");
+            }
+        }
+
+        // A page longer than the window says so, where the eye ends up.
+        WordButton {
+            id: moreBelow
+            app: win
+            objectName: "moreBelow"
+            readonly property var shownPage: win.page === "guide" ? guidePage
+                                           : win.page === "settings" ? settingsPage
+                                           : win.page === "dashboard" ? dashboard : null
+            visible: shownPage !== null
+                     && shownPage.contentHeight - shownPage.contentY - shownPage.height > win.scaledSize(72)
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: win.footerHeight + win.scaledSize(4)
+            z: 9
+            text: "↓ " + qsTr("more below")
+            pixelSize: 11
+            activeFocusOnTab: false
+            onClicked: shownPage.contentY = Math.min(shownPage.contentHeight - shownPage.height,
+                                                     shownPage.contentY + shownPage.height * 0.8)
+
+            // Opaque, on a clear margin of the page's own colour, so the
+            // line of text it sits on does not show through or touch it.
+            Rectangle {
+                z: -2
+                anchors.fill: parent
+                anchors.margins: -win.scaledSize(8)
+                radius: win.scaledSize(8)
+                color: win.pageColor
+            }
+            Rectangle {
+                z: -1
+                anchors.fill: parent
+                radius: win.scaledSize(4)
+                color: win.panelColor
             }
         }
 
@@ -2019,7 +2287,7 @@ ApplicationWindow {
             width: Math.min(win.scaledSize(520), win.width - 48)
             onChosen: function(name) { win.project.setPartStructure(structurePicker.part, name); }
             onEditRequested: function(name) { win.openStructureNote(win.project.structurePath(name), name); }
-            onCreateRequested: function(name) { win.openStructureNote(win.project.createStructure(name), name); }
+            onCreateRequested: function(name) { win.createStructure(name, structurePicker.part); }
             onClosed: if (win.page === "doc") editor.forceActiveFocus()
         }
 

@@ -19,17 +19,20 @@ Flickable {
     readonly property var listColors: ["#00AB8E", "#FF644E"]
     readonly property color wordsColor: "#EF5FA7"
 
-    readonly property int revision: project ? project.revision : 0
+    // Read only while the page is up: every save moves the revision on, and
+    // a page nobody is looking at has no reason to count the project again.
+    readonly property int revision: visible && project ? project.revision : -1
     readonly property var partInfo: {
         revision;
         var parts = project ? project.parts : [];
         return part >= 0 && part < parts.length ? parts[part] : { name: "", structure: "" };
     }
-    readonly property var beats: { revision; return project.beats(partInfo.structure); }
-    readonly property var rows: { revision; return project.beatCounts(part); }
-    readonly property var placed: { revision; return project.placedCount(part); }
-    readonly property var lists: { revision; return project.checklistCounts(); }
-    readonly property var words: { revision; return project.wordCounts(); }
+    readonly property int partCount: revision < 0 ? 0 : project.parts.length
+    readonly property var beats: revision < 0 ? [] : project.beats(partInfo.structure)
+    readonly property var rows: revision < 0 ? [] : project.beatCounts(part)
+    readonly property var placed: revision < 0 ? ({ placed: 0, total: 0 }) : project.placedCount(part)
+    readonly property var lists: revision < 0 ? [] : project.checklistCounts()
+    readonly property var words: revision < 0 ? [] : project.wordCounts()
     readonly property int totalWords: {
         var sum = 0;
         for (var i = 0; i < words.length; ++i)
@@ -145,6 +148,8 @@ Flickable {
                 objectName: "dashPart"
                 text: dash.partInfo.name
                 active: true
+                // A word to press only when there is another part to go to.
+                enabled: dash.partCount > 1
                 pixelSize: 13
                 onClicked: dash.partRequested()
             }
@@ -184,8 +189,20 @@ Flickable {
                     font.pixelSize: dash.app.scaledSize(12)
                 }
 
+                Text {
+                    // A structure whose note has no "##" headings, or that
+                    // is no longer there: say so instead of empty rows.
+                    visible: dash.rows.length > 0 && dash.beats.length === 0
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                    text: qsTr("“%1” has no beats to place pieces on. Press its name above to choose another structure or to edit this one.").arg(dash.partInfo.structure)
+                    color: dash.app.mutedColor
+                    font.family: "IBM Plex Mono"
+                    font.pixelSize: dash.app.scaledSize(12)
+                }
+
                 Repeater {
-                    model: dash.rows
+                    model: dash.beats.length > 0 ? dash.rows : []
 
                     Item {
                         id: kindRow

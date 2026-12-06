@@ -11,6 +11,8 @@
 #include <QFontDatabase>
 #include <QGuiApplication>
 #include <QMimeData>
+#include <QCryptographicHash>
+#include <QHash>
 #include <QProcess>
 #include <QPrintDialog>
 #include <QPrinter>
@@ -90,10 +92,19 @@ QColor blend(const QColor &from, const QColor &to, qreal amount) {
                             from.blueF() + (to.blueF() - from.blueF()) * amount);
 }
 
+const QByteArray utf8Mark = QByteArrayLiteral("\xEF\xBB\xBF");
+
 struct DecodedFile {
     QByteArray contents;
     QString text;
     bool savesUnchanged = false;
+    // What a piece is saved back with, so that it keeps the form another
+    // editor gave it: valid UTF-8, a byte-order mark, and Windows line
+    // endings on every line (never on only some of them).
+    bool utf8 = false;
+    bool mark = false;
+    bool windowsEndings = false;
+    bool plainEndings = false;
 };
 
 // Strips carriage returns to match QIODevice::Text (sharing the buffer when
@@ -106,9 +117,20 @@ DecodedFile decodeFileContents(const QByteArray &raw) {
         contents.replace("\r", "");
     QStringDecoder decoder(QStringDecoder::Utf8, QStringConverter::Flag::Stateless);
     QString text = decoder.decode(contents);
-    const bool hasBom = raw.startsWith("\xEF\xBB\xBF");
-    return {std::move(contents), std::move(text),
-            !hasCarriageReturn && !hasBom && !decoder.hasError()};
+    const bool hasBom = raw.startsWith(utf8Mark);
+    const bool utf8 = !decoder.hasError();
+    // Every line ends \r\n when there are as many of one as of the other
+    // and each \r is followed by \n.
+    const bool windowsEndings = hasCarriageReturn && raw.count('\r') == raw.count('\n')
+                                && raw.count("\r\n") == raw.count('\r');
+    return {std::move(contents), std::move(text), !hasCarriageReturn && !hasBom && utf8,
+            utf8, hasBom, windowsEndings, !hasCarriageReturn};
+}
+
+// The text of a decoded file as the editor takes it: the byte-order mark is
+// a property of the file, not its first character.
+QString textOf(const DecodedFile &decoded) {
+    return decoded.text.startsWith(QChar(0xFEFF)) ? decoded.text.mid(1) : decoded.text;
 }
 
 // A piece file as it is shown: the frontmatter block and the blank lines
@@ -218,7 +240,18 @@ Backend::Backend(QObject *parent)
     m_project->setFolder(m_vault->folder());
     connect(m_vault, &Vault::folderChanged, this, [this] {
         m_project->setFolder(m_vault->folder());
+        m_vault->setScope(m_project->noteFolders());
+        finishStructureEdits();
     });
+    // Ctrl+O finds the project's notes: its pieces and its structures, not
+    // everything else the folder may hold.
+    m_vault->setScope(m_project->noteFolders());
+    connect(m_project, &Project::changed, this, [this] {
+        m_vault->setScope(m_project->noteFolders());
+    });
+    // A change the project could not make is said where the writer looks.
+    connect(m_project, &Project::problem, this, &Backend::setStatus);
+    finishStructureEdits();
     // Renaming a part or a checklist rewrites the pieces, the open one too.
     connect(m_project, &Project::changed, this, &Backend::adoptProjectRewrite);
 
@@ -303,6 +336,7 @@ Backend::Backend(QObject *parent)
 
 Backend::~Backend() {
     settleStructureEdit();
+    forgetStructureEdit(m_structurePath);
 }
 
 void Backend::setParentWindow(QWindow *window) {
@@ -454,16 +488,23 @@ void Backend::open(const QUrl &url) {
         return;
     }
     const DecodedFile decoded = decodeFileContents(raw);
-    loadFileText(decoded.text, url);
+    // A piece is saved back in the form it came in, so it can be placed and
+    // ticked like any other and still be the file its other editor knows.
+    const bool keepsForm = decoded.utf8 && (decoded.windowsEndings || decoded.plainEndings)
+                           && m_project->isPiece(url.toLocalFile());
+    m_keepMark = keepsForm && decoded.mark;
+    m_keepWindowsEndings = keepsForm && decoded.windowsEndings;
+    loadFileText(textOf(decoded), url);
     emit fileOpened();
     clearRecovery();
-    setKnownFile(decoded.contents, decoded.text);
+    setKnownFile(decoded.contents, textOf(decoded));
     m_autoSaveSuspended = false;
     setFileUrl(url);
     trackStructure();
     watchCurrentFile();
     setModified(false);
-    if (decoded.savesUnchanged) {
+    if (savesAsItIs(decoded.savesUnchanged, decoded.utf8, decoded.mark, decoded.windowsEndings,
+                    decoded.plainEndings)) {
         setStatus(tr("Opened %1").arg(fileName()));
     } else {
         // Saving writes UTF-8 with plain line endings, which would change
@@ -540,12 +581,24 @@ void Backend::keepExternalVersion() {
     QFile file(m_fileUrl.toLocalFile());
     if (file.open(QIODevice::ReadOnly)) {
         const DecodedFile decoded = decodeFileContents(file.readAll());
-        setKnownFile(decoded.contents, decoded.text);
+        // "My version" is the text that can be seen. Fields kept out of
+        // sight that were not changed here are not this version's to put
+        // back: another program set them, and they stay as it left them.
+        if (m_pieceMode && m_hasPriorPrefix && hiddenPrefix() == m_priorPrefix) {
+            const HiddenSplit hidden = splitHidden(textOf(decoded));
+            m_front = hidden.front;
+            m_frontGap = hidden.gap;
+            m_frontAdded = false;
+            ++m_pieceRevision;
+            emit pieceChanged();
+        }
+        setKnownFile(decoded.contents, textOf(decoded));
         // Keeping our text over an edited file is a deliberate choice to
         // overwrite it, so auto-save may resume, unless saving would change
         // the file's encoding or line endings. A removed file stays removed
         // until the writer saves it again.
-        m_autoSaveSuspended = !decoded.savesUnchanged;
+        m_autoSaveSuspended = !savesAsItIs(decoded.savesUnchanged, decoded.utf8, decoded.mark,
+                                           decoded.windowsEndings, decoded.plainEndings);
     } else {
         clearKnownFileContents();
     }
@@ -1040,9 +1093,19 @@ void Backend::saveTo(const QUrl &url) {
     }
 
     const QString text = currentDocumentText();
+    // A block that ended the file had no line ending of its own: text typed
+    // after it starts on a new line, or it would be glued onto the `---`.
+    if (m_pieceMode && m_front.has && !text.isEmpty() && !m_front.close.endsWith(QLatin1Char('\n')))
+        m_front.close += QLatin1Char('\n');
     const QString prefix = hiddenPrefix();
-    const QByteArray contents = (prefix + text).toUtf8();
-    file.write(contents);
+    const bool sameFile = url == m_fileUrl;
+    QByteArray contents = (prefix + text).toUtf8();
+    if (sameFile && m_keepMark)
+        contents.prepend(utf8Mark);
+    QByteArray bytes = contents;
+    if (sameFile && m_keepWindowsEndings)
+        bytes.replace("\n", "\r\n");
+    file.write(bytes);
 
     // QSaveFile commits by replacing the target. Stop watching the old inode
     // before that replacement so our own write is not classified as external.
@@ -1059,19 +1122,27 @@ void Backend::saveTo(const QUrl &url) {
 
     setKnownFileContents(contents, text);
     m_knownPrefix = prefix;
+    if (!sameFile) {
+        // Saved under another name: a new file, written plainly.
+        m_keepMark = false;
+        m_keepWindowsEndings = false;
+    }
     m_autoSaveSuspended = false;
     m_autoSaveTimer.stop();
     setFileUrl(url);
     watchCurrentFile();
-    QSettings().setValue(lastSaveDirectorySetting,
-                         QFileInfo(url.toLocalFile()).absolutePath());
+    // Only when it changes: each write of the settings is two flushes to
+    // disk, and a save happens every few words.
+    const QString saveDirectory = QFileInfo(url.toLocalFile()).absolutePath();
+    if (QSettings().value(lastSaveDirectorySetting).toString() != saveDirectory)
+        QSettings().setValue(lastSaveDirectorySetting, saveDirectory);
     setModified(false);
     setStatus(tr("Saved %1").arg(fileName()));
     clearRecovery();
     // The strip and the dashboard read the project's files, this one included.
     if (m_project->enabled()
         && Vault::cleanPath(url.toLocalFile()).startsWith(m_project->folder() + QLatin1Char('/')))
-        m_project->refresh();
+        m_project->check();
     emit saveSucceeded();
 }
 
@@ -1155,14 +1226,35 @@ bool Backend::diskMatchesKnownContents() const {
     if (!m_hasKnownFileContents)
         return false;
     QFile file(m_fileUrl.toLocalFile());
-    return file.open(QIODevice::ReadOnly | QIODevice::Text)
-        && file.readAll() == m_lastKnownFileContents;
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
+        return false;
+    QByteArray disk = file.readAll();
+    // The known contents are held without carriage returns, as read.
+    if (m_keepWindowsEndings)
+        disk.replace("\r", "");
+    return disk == m_lastKnownFileContents;
+}
+
+bool Backend::savesAsItIs(bool unchanged, bool utf8, bool mark, bool windowsEndings,
+                          bool plainEndings) const {
+    if (unchanged)
+        return true;
+    // A piece is written back with the mark and line endings it was opened
+    // with, so a file that still has exactly those loses nothing to a save.
+    return (m_keepMark || m_keepWindowsEndings) && utf8 && mark == m_keepMark
+           && windowsEndings == m_keepWindowsEndings && (windowsEndings || plainEndings);
 }
 
 void Backend::reportExternalChange(bool deleted) {
     // Whatever is on disk now, it is not what we last read, so the baseline is
     // unknown until the writer picks a version. A deletion counts: the old
     // text is not saved anywhere either.
+    if (m_hasKnownFileContents) {
+        // Kept to tell later whether the fields out of sight were changed
+        // here or only by the other program.
+        m_priorPrefix = m_knownPrefix;
+        m_hasPriorPrefix = true;
+    }
     clearKnownFileContents();
     suspendAutoSave();
     emit externalChangeDetected(deleted, m_modified);
@@ -1209,6 +1301,8 @@ void Backend::setKnownFile(const QByteArray &contents, const QString &text) {
         setKnownFileContents(contents, text);
         m_knownPrefix.clear();
     }
+    m_priorPrefix = m_knownPrefix;
+    m_hasPriorPrefix = true;
 }
 
 QString Backend::hiddenPrefix() const {
@@ -1218,7 +1312,11 @@ QString Backend::hiddenPrefix() const {
 }
 
 QString Backend::fullDocumentText() const {
-    return hiddenPrefix() + currentDocumentText();
+    const QString text = currentDocumentText();
+    QString prefix = hiddenPrefix();
+    if (!prefix.isEmpty() && !text.isEmpty() && !prefix.endsWith(QLatin1Char('\n')))
+        prefix += QLatin1Char('\n');
+    return prefix + text;
 }
 
 QStringList Backend::pieceList(const QString &key) const {
@@ -1229,8 +1327,13 @@ void Backend::setPieceList(const QString &key, const QStringList &values) {
     if (!m_pieceMode)
         return;
     const QString yaml = Frontmatter::setList(m_front.yaml, key, values);
-    if (yaml == m_front.yaml)
+    if (yaml == m_front.yaml) {
+        // Asked for something else than is there, and nothing changed: the
+        // field is written in a way that is not rewritten for the writer.
+        if (!key.isEmpty() && Frontmatter::list(m_front.yaml, key) != values)
+            setStatus(tr("“%1” is written in this note in a way Scaletta leaves alone. Press fields to change it by hand.").arg(key));
         return;
+    }
     if (!m_front.has) {
         m_front.has = true;
         m_front.open = QStringLiteral("---\n");
@@ -1297,55 +1400,161 @@ void Backend::setWelcomed(bool welcomed) {
     emit welcomedChanged();
 }
 
+namespace {
+const QString structureEditsGroup = QStringLiteral("structureEdits");
+
+QString structureEditKey(const QString &path) {
+    return QString::fromLatin1(QCryptographicHash::hash(path.toUtf8(), QCryptographicHash::Sha1).toHex());
+}
+
+QStringList beatsOnDisk(const QString &path, bool *read) {
+    QFile file(path);
+    *read = QFileInfo(path).isFile() && file.open(QIODevice::ReadOnly);
+    return *read ? Project::beatNamesIn(QString::fromUtf8(file.readAll())) : QStringList();
+}
+} // namespace
+
+// The beats a structure note had when it was opened are kept on disk as
+// well as in memory: the rename they are compared against is only applied
+// when the note is left, and a logout or a crash before that would
+// otherwise leave every piece on a beat name that no longer exists.
+void Backend::rememberStructureEdit(const QString &path, const QStringList &beats) {
+    if (path.isEmpty())
+        return;
+    QSettings settings;
+    settings.beginGroup(structureEditsGroup);
+    settings.setValue(structureEditKey(path), QStringList{path} + beats);
+}
+
+void Backend::forgetStructureEdit(const QString &path) {
+    if (path.isEmpty())
+        return;
+    QSettings settings;
+    settings.beginGroup(structureEditsGroup);
+    settings.remove(structureEditKey(path));
+}
+
+// Applies the renames of structure notes that were never left: the app was
+// killed with one open.
+void Backend::finishStructureEdits() {
+    if (!m_project->enabled())
+        return;
+    const QString folder = m_project->folder() + QStringLiteral("/Structures/");
+    QSettings settings;
+    settings.beginGroup(structureEditsGroup);
+    const QStringList keys = settings.childKeys();
+    for (const QString &key : keys) {
+        const QStringList entry = settings.value(key).toStringList();
+        if (entry.isEmpty() || !entry.first().startsWith(folder) || entry.first() == m_structurePath)
+            continue;
+        bool read = false;
+        const QStringList now = beatsOnDisk(entry.first(), &read);
+        // A note that cannot be read says nothing about its beats: kept
+        // for another time, unless the note is gone.
+        if (!read && QFileInfo::exists(entry.first()))
+            continue;
+        settings.remove(key);
+        if (read && now != entry.mid(1))
+            m_project->renameBeats(QFileInfo(entry.first()).completeBaseName(), entry.mid(1), now);
+    }
+}
+
 void Backend::trackStructure() {
+    forgetStructureEdit(m_structurePath);
     m_structureName.clear();
+    m_structurePath.clear();
     m_structureBeats.clear();
     if (!m_project->enabled() || !m_fileUrl.isLocalFile())
         return;
     const QFileInfo info(m_fileUrl.toLocalFile());
     if (info.absolutePath() != m_project->folder() + QStringLiteral("/Structures"))
         return;
+    // From the note as it is on disk now, not from the project's last
+    // reading of it: another program may have replaced it since, and beats
+    // the writer never saw would then pass for renamed ones.
+    bool read = false;
+    const QStringList beats = beatsOnDisk(info.absoluteFilePath(), &read);
+    if (!read)
+        return;
     m_structureName = info.completeBaseName();
-    m_structureBeats = m_project->beatNames(m_structureName);
+    m_structurePath = info.absoluteFilePath();
+    m_structureBeats = beats;
+    rememberStructureEdit(m_structurePath, m_structureBeats);
 }
 
 void Backend::settleStructureEdit() {
     if (m_structureName.isEmpty())
         return;
-    const QStringList now = m_project->beatNames(m_structureName);
-    if (now == m_structureBeats)
+    bool read = false;
+    const QStringList now = beatsOnDisk(m_structurePath, &read);
+    if (!read || now == m_structureBeats)
         return;
     const QStringList before = m_structureBeats;
     m_structureBeats = now;
     m_project->renameBeats(m_structureName, before, now);
+    rememberStructureEdit(m_structurePath, now);
 }
 
 // The project rewrote files, as renaming a part or a checklist does. When
 // the open one is among them and holds nothing unsaved, take the new version
 // quietly instead of asking as for an edit made by another program.
+QStringList Backend::translationsOf(const QString &text) const {
+    static QHash<QString, QStringList> known;
+    const auto found = known.constFind(text);
+    if (found != known.constEnd())
+        return *found;
+    QStringList all{text};
+    const QFileInfoList catalogs = QDir(QStringLiteral(":/i18n")).entryInfoList({QStringLiteral("*.json")});
+    for (const QFileInfo &catalog : catalogs) {
+        QFile file(catalog.filePath());
+        if (!file.open(QIODevice::ReadOnly))
+            continue;
+        const QString translated = QJsonDocument::fromJson(file.readAll()).object().value(text).toString();
+        if (!translated.isEmpty() && !all.contains(translated))
+            all.append(translated);
+    }
+    known.insert(text, all);
+    return all;
+}
+
 void Backend::adoptProjectRewrite() {
-    if (!m_fileUrl.isLocalFile() || !m_hasKnownFileContents || m_modified)
+    if (!m_fileUrl.isLocalFile() || !m_hasKnownFileContents)
         return;
+    // Its folder became a kind's, or stopped being one: the note is read
+    // again as what it now is, with or without its fields out of sight.
+    // With words not yet saved it waits for the save.
+    if (!m_modified && !m_showFields
+        && m_pieceMode != m_project->isPiece(m_fileUrl.toLocalFile())) {
+        open(m_fileUrl);
+        return;
+    }
     QFile file(m_fileUrl.toLocalFile());
     if (!file.open(QIODevice::ReadOnly))
         return;
     const DecodedFile decoded = decodeFileContents(file.readAll());
-    if (decoded.contents == m_lastKnownFileContents || !decoded.savesUnchanged)
+    if (decoded.contents == m_lastKnownFileContents
+        || !savesAsItIs(decoded.savesUnchanged, decoded.utf8, decoded.mark, decoded.windowsEndings,
+                        decoded.plainEndings))
         return;
     if (m_pieceMode) {
-        const HiddenSplit hidden = splitHidden(decoded.text);
-        if (hidden.body == currentDocumentText()) {
-            // Only the hidden part changed: the text and the caret stay.
+        const HiddenSplit hidden = splitHidden(textOf(decoded));
+        // Only the part out of sight changed on disk, and nothing out of
+        // sight waits to be saved here: the text stays, with whatever was
+        // typed and not yet saved, and the caret with it. Asking would be
+        // asking about the app's own write, and "keep mine" would undo it.
+        if (hidden.body == m_lastKnownFileText && hiddenPrefix() == m_knownPrefix) {
             m_front = hidden.front;
             m_frontGap = hidden.gap;
             m_frontAdded = false;
-            setKnownFile(decoded.contents, decoded.text);
+            setKnownFile(decoded.contents, textOf(decoded));
             ++m_pieceRevision;
             emit pieceChanged();
             return;
         }
     }
-    open(m_fileUrl);
+    // Words not yet saved and a different text on disk: the watcher asks.
+    if (!m_modified)
+        open(m_fileUrl);
 }
 
 void Backend::writeRecovery() {

@@ -37,9 +37,10 @@ Flickable {
     boundsBehavior: Flickable.StopAtBounds
     clip: true
 
-    // A change rebuilds the rows, the one being typed in included, so it
-    // is made once the field is done with the keystroke.
+    // Adding or removing a row rebuilds the rows, so it is done once the
+    // press is over, and after whatever was being typed has been kept.
     function later(change) {
+        settings.forceActiveFocus();
         Qt.callLater(change);
     }
 
@@ -89,6 +90,13 @@ Flickable {
         signal edited(string text)
 
         text: value
+        // Tab goes on to the next field.
+        activeFocusOnTab: true
+        // Back to what is saved, and following it again: assigning the
+        // value would stop the field following the project.
+        function reset() {
+            text = Qt.binding(function() { return field.value; });
+        }
         anchors.verticalCenter: parent.verticalCenter
         // A long value shows from its start, not from where typing would go on.
         onTextChanged: if (!activeFocus) cursorPosition = 0
@@ -101,13 +109,21 @@ Flickable {
         font.pixelSize: settings.valueSize
         onEditingFinished: {
             var typed = text.trim();
-            if (typed.length === 0)
-                text = value;
-            else if (typed !== value)
+            if (typed.length > 0 && typed !== value)
                 edited(typed);
+            // Emptied, or refused by the project (which says why): the
+            // field shows what is saved, not what was asked for.
+            if (text !== value)
+                reset();
+        }
+        // Escape is this field's while it is typed in, not the window's
+        // way out of the page, which would keep the text instead.
+        Keys.onShortcutOverride: function(event) {
+            if (event.key === Qt.Key_Escape)
+                event.accepted = true;
         }
         Keys.onEscapePressed: function(event) {
-            text = value;
+            reset();
             focus = false;
             event.accepted = true;
         }
@@ -222,7 +238,7 @@ Flickable {
                 value: settings.project.name
                 font.pixelSize: settings.app.editorFontPixelSize
                 font.bold: true
-                onEdited: function(text) { settings.later(function() { settings.project.name = text; }); }
+                onEdited: function(text) { settings.project.name = text; }
             }
         }
         Row {
@@ -258,22 +274,25 @@ Flickable {
                 text: qsTr("A part is a stretch of the story. Each part follows one structure, and that structure's beats are the strip above the text.")
             }
             Repeater {
-                model: settings.parts
+                // By count, so a row lives through a change to another row
+                // and the field clicked into next keeps the keyboard.
+                model: settings.parts.length
 
                 Line {
                     id: partLine
-                    required property var modelData
                     required property int index
+                    readonly property var modelData: settings.parts[index] || ({ name: "", structure: "" })
                     removable: settings.parts.length > 1
-                    onRemoveRequested: settings.later(function() { settings.project.removePart(partLine.index); })
+                    onRemoveRequested: {
+                        var row = partLine.index;
+                        settings.later(function() { settings.project.removePart(row); });
+                    }
 
                     Field {
                         objectName: "partName"
                         width: settings.nameWidth
                         value: partLine.modelData.name
-                        onEdited: function(text) {
-                            settings.later(function() { settings.project.setPartName(partLine.index, text); });
-                        }
+                        onEdited: function(text) { settings.project.setPartName(partLine.index, text); }
                     }
                     WordButton {
                         app: settings.app
@@ -294,7 +313,7 @@ Flickable {
                 x: -settings.app.scaledSize(6)
                 text: qsTr("+ part")
                 pixelSize: 13
-                onClicked: settings.project.addPart()
+                onClicked: settings.later(function() { settings.project.addPart(); })
             }
 
             Heading { text: qsTr("Pieces") }
@@ -302,30 +321,29 @@ Flickable {
                 text: qsTr("Each kind of piece gets its own tab and reads one folder. Every file in that folder is a piece you can place on a beat.")
             }
             Repeater {
-                model: settings.kinds
+                model: settings.kinds.length
 
                 Line {
                     id: kindLine
-                    required property var modelData
                     required property int index
-                    onRemoveRequested: settings.later(function() { settings.project.removeKind(kindLine.index); })
+                    readonly property var modelData: settings.kinds[index] || ({ name: "", folder: "" })
+                    onRemoveRequested: {
+                        var row = kindLine.index;
+                        settings.later(function() { settings.project.removeKind(row); });
+                    }
 
                     Field {
                         objectName: "kindName"
                         width: settings.nameWidth
                         value: kindLine.modelData.name
-                        onEdited: function(text) {
-                            settings.later(function() { settings.project.setKindName(kindLine.index, text); });
-                        }
+                        onEdited: function(text) { settings.project.setKindName(kindLine.index, text); }
                     }
                     Caption { text: qsTr("folder") }
                     Field {
                         objectName: "kindFolder"
                         width: page.width - settings.nameWidth - settings.app.scaledSize(150)
                         value: kindLine.modelData.folder
-                        onEdited: function(text) {
-                            settings.later(function() { settings.project.setKindFolder(kindLine.index, text); });
-                        }
+                        onEdited: function(text) { settings.project.setKindFolder(kindLine.index, text); }
                     }
                 }
             }
@@ -335,37 +353,36 @@ Flickable {
                 x: -settings.app.scaledSize(6)
                 text: qsTr("+ piece")
                 pixelSize: 13
-                onClicked: settings.project.addKind()
+                onClicked: settings.later(function() { settings.project.addKind(); })
             }
 
             Heading { text: qsTr("Checklists") }
             Help {
-                text: qsTr("Each checklist shows as toggles under a piece's title. Items are separated by commas.")
+                text: qsTr("Each checklist shows as toggles under a piece's title. Items are separated by commas. Respell one item and the pieces that have it ticked follow.")
             }
             Repeater {
-                model: settings.lists
+                model: settings.lists.length
 
                 Line {
                     id: listLine
-                    required property var modelData
                     required property int index
-                    onRemoveRequested: settings.later(function() { settings.project.removeChecklist(listLine.index); })
+                    readonly property var modelData: settings.lists[index] || ({ name: "", itemsText: "" })
+                    onRemoveRequested: {
+                        var row = listLine.index;
+                        settings.later(function() { settings.project.removeChecklist(row); });
+                    }
 
                     Field {
                         objectName: "checklistName"
                         width: settings.nameWidth
                         value: listLine.modelData.name
-                        onEdited: function(text) {
-                            settings.later(function() { settings.project.setChecklistName(listLine.index, text); });
-                        }
+                        onEdited: function(text) { settings.project.setChecklistName(listLine.index, text); }
                     }
                     Field {
                         objectName: "checklistItems"
                         width: page.width - settings.nameWidth - settings.app.scaledSize(60)
                         value: listLine.modelData.itemsText
-                        onEdited: function(text) {
-                            settings.later(function() { settings.project.setChecklistItems(listLine.index, text); });
-                        }
+                        onEdited: function(text) { settings.project.setChecklistItems(listLine.index, text); }
                     }
                 }
             }
@@ -375,7 +392,7 @@ Flickable {
                 x: -settings.app.scaledSize(6)
                 text: qsTr("+ checklist")
                 pixelSize: 13
-                onClicked: settings.project.addChecklist()
+                onClicked: settings.later(function() { settings.project.addChecklist(); })
             }
 
             Heading { text: qsTr("Dashboard") }

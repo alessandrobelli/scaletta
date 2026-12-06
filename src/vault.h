@@ -38,7 +38,14 @@ public:
 
     // Every Markdown file under the folder, relative to it, skipping hidden
     // folders such as .obsidian, .git and .trash.
-    QStringList notes() const { return m_notes; }
+    QStringList notes() const;
+
+    // The folders, relative to the notes folder, whose notes are listed,
+    // beside the notes directly in it. Empty lists every note, as a plain
+    // notes folder does; a project names the folders of its pieces and its
+    // structures, so its other folders stay out of the search.
+    QStringList scope() const { return m_scope; }
+    void setScope(const QStringList &folders);
     Q_INVOKABLE void rescan();
 
     // The best matches for a query, best first. Each entry has `path`
@@ -103,7 +110,12 @@ private:
     QSettings *m_settings;
     bool m_ownsSettings;
     QString m_folder;
-    QStringList m_notes;
+    QStringList m_scope;
+    // The list is made when it is first asked for, not when the folder is
+    // set: a window that never opens the switcher never walks the folder.
+    void ensureScanned() const;
+    mutable QStringList m_notes;
+    mutable bool m_stale = true;
     QStringList m_tabs;
     int m_currentTab = -1;
     bool m_remembersTabs = true;

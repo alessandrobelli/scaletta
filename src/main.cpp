@@ -18,6 +18,7 @@
 #include "cli.h"
 #include "portalfilepicker.h"
 #include "systemtheme.h"
+#include "project.h"
 #include "translator.h"
 #include "vault.h"
 
@@ -46,6 +47,7 @@ int main(int argc, char *argv[]) {
     Translator translator;
     app.installTranslator(&translator);
 
+    Project::setFirstReadingInBackground(true);
     Backend backend(&app);
     PortalFilePicker filePicker(&app);
     SystemTheme systemTheme(&app);
