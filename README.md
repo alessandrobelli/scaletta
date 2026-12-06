@@ -21,17 +21,17 @@ It is built on [Omawrite](https://github.com/omacom/omawrite), the minimal Markd
 
 ![The Write tab: a single column of text](docs/write.png)
 
-**2. Structured writing.** Split your story into *parts* and give each part a *structure*: Hero's Journey, Story Circle, Save the Cat, Kishōtenketsu, Three Acts, Narrative Legos, or one you write yourself. The structure shows as a thin strip of segments above the text. The piece you are writing stands taller on its beat. Point at the strip and it names the part, the structure, the beat and the pieces already there; press `move … here` to place the piece, or `+` to start a new one on that beat. When a beat holds more pieces than fit, `‹` and `›` page through them.
+**2. Structured writing.** Split your story into *parts* and give each part a *structure*: Hero's Journey, Story Circle, Save the Cat, Kishōtenketsu, Three acts, Narrative Legos, or one you write yourself. The structure shows as a thin strip of segments above the text. The piece you are writing stands taller on its beat. Point at the strip and it names the part, the structure, the beat and the pieces already there; press `move … here` to place the piece, or `+` to start a new one on that beat. When a beat holds more pieces than fit, `‹` and `›` page through them.
 
 **3. The same for every kind of piece.** Quests, letters found in the world, chapters, scenes: each kind gets its own tab and its own folder. You decide the kinds, and how many: when the tabs no longer fit the window they scroll, and Dashboard and Settings stay in view.
 
-**4. Checklists under the title.** Things you want to keep an eye on in every piece, such as which senses a scene uses or which ending a quest pushes towards. They are toggles that only show when you point at the title.
+**4. Checklists under the title.** Things you want to keep an eye on in every piece, such as which senses a scene uses or which ending a quest pushes towards. They are toggles that only show when you point at the title or press `Alt+C`; away from it, the ticked ones stay as faint words.
 
 **5. A dashboard that builds itself.** How many pieces sit on each beat, how often each checklist item is ticked, how many words each piece has. One number and one chart per panel.
 
 ![The dashboard: pieces per beat, checklist counts, words per piece](docs/dashboard.png)
 
-**6. Settings you type in place.** Parts, kinds of piece, checklists, font, size and the colour of the strip, all on one page that looks like a note.
+**6. Settings you type in place.** Parts, kinds of piece, checklists, font, size, the colour of the strip and the keys for working on a piece, all on one page that looks like a note.
 
 ![The settings page](docs/settings.png)
 
@@ -43,7 +43,7 @@ Scaletta has no database and no project file format. Everything is Markdown in a
 | --- | --- |
 | Project settings | `Scaletta.md` in the project folder |
 | A structure | `Structures/<Name>.md`, one `##` heading per beat, the text under it says what belongs there |
-| A piece | any `.md` file in the folder of its kind |
+| A piece | any `.md` file directly in the folder of its kind; subfolders, files starting with `_` and index notes are left out |
 | Where a piece sits, what is ticked | the piece's own frontmatter |
 
 ```markdown
@@ -121,10 +121,20 @@ Everything from Omawrite, plus:
 | `Alt+1` … `Alt+9` | Go to a view: Write, each kind of piece, Dashboard, Settings. With more than nine views, `Alt+8` and `Alt+9` are Dashboard and Settings |
 | `Escape` | Back to the text from the dashboard, the settings or the guide; in a settings field, undo what was typed |
 | `Tab`, then `Enter` | Reach and press the words on the settings, guide and dashboard pages |
+| `Alt+←` / `Alt+→` | Move the open piece one beat back or forward along the strip; past the last beat it is off the structure. The words under the strip show for a moment, to say where it is now |
+| `Alt+↑` / `Alt+↓` | Previous or next piece of the kind |
+| `Alt+N` | New piece on the open piece's beat: type its name, then `Enter` |
+| `Alt+C` | Go to the checklists: arrows walk them, `Space` ticks, `Escape` goes back to the text |
+| `Alt+S` | Choose the part's structure |
+| `Alt+F` | Show or hide the piece's fields |
 | `Ctrl+O` | Find a note of the project: its pieces, its structures and the notes directly in its folder |
 | `Ctrl+T` | New note in a tab |
 | `Ctrl+=` / `Ctrl+-` | Text size |
 | `F1` | All shortcuts |
+
+The eight `Alt` keys with arrows and letters act on a kind's tab, where the strip is, and are yours to change. **Settings** has a *Shortcuts* section: press an action's keys, then the new ones. `Backspace` leaves an action without keys, and `reset` gives it back the ones it came with.
+
+Some keys are refused, and the reason shows in red under that action: a key you write with (a letter, a digit, an arrow on its own), a key that belongs to the text (copy, paste, moving by word), a key the app already uses, and a key another action has. A key a desktop tends to keep for itself, such as anything with Super, is accepted with a note that it may never reach the app.
 
 ## Build and test
 

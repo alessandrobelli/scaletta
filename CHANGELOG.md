@@ -2,9 +2,9 @@
 
 What changed in Scaletta, newest first. Scaletta has no numbered release yet, so the changes are grouped by date.
 
-## Unreleased
+## 2026-12-06
 
-The work of a review of three things: that nothing you wrote can be lost or altered, that the app stays quick in a large project, and that every page can be used without surprises.
+The work of a review of three things: that nothing you wrote can be lost or altered, that the app stays quick in a large project, and that every page can be used without surprises. With it come keys for working on a piece without the pointer.
 
 ### Your files are handled with more care
 
@@ -30,6 +30,9 @@ The work of a review of three things: that nothing you wrote can be lost or alte
 
 ### Added
 
+- Keys for working on a piece without the pointer, on a kind's tab: `Alt+←` and `Alt+→` move it one beat back or forward along the strip (past the last beat it is off the structure), `Alt+↑` and `Alt+↓` go to the previous or next piece, `Alt+N` starts a new piece on the same beat, `Alt+C` goes to the checklists (arrows walk them, `Space` ticks, `Escape` returns to the text), `Alt+S` opens the list of structures and `Alt+F` shows or hides the fields.
+- A *Shortcuts* section in Settings where each of those keys is changed by pressing the new one, removed with `Backspace`, or put back with `reset`. A key you write with, a key that belongs to the text, a key the app already uses or one another action has is refused, and the reason shows in red under that action. A key a desktop tends to keep for itself, such as anything with Super, is accepted with a note that it may never reach the app.
+- `F1` lists these keys as they are set.
 - The words on the settings, guide and dashboard pages can be reached with `Tab` and pressed with `Enter` or `Space`.
 - In the list of structures, the name field has the keyboard as soon as the list opens, `↓` and `↑` walk the structures and `Enter` chooses.
 - A page taller than the window says `↓ more below`, and pressing it pages down.
@@ -60,6 +63,7 @@ The work of a review of three things: that nothing you wrote can be lost or alte
 
 - Two new suites, `project_safety_tests` and `piece_safety_tests`, hold the review's cases. `./bin/test` now runs five suites.
 - The tests never reach the desktop's file chooser: CMake points them at no session bus.
+- A test holds the window's own shortcuts against the list of keys that cannot be given to an action, so a shortcut added to `Main.qml` and not to that list fails.
 
 ## 2026-12-05
 
