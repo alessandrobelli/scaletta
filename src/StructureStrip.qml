@@ -94,7 +94,7 @@ Item {
     // or the open piece's. -1 is the bin, -2 none.
     property int pointed: -2
     readonly property int viewed: pointed > -2 ? pointed : shownBeat
-    readonly property bool revealed: zone.hovered || nameField.activeFocus || coach
+    readonly property bool revealed: zone.hovered || nameField.activeFocus || coach || flashTimer.running
     property bool refShown: false
     property bool naming: false
     // Left of this, the line above the bar belongs to something else.
@@ -105,6 +105,25 @@ Item {
     // The name field is done with, one way or another: the keyboard goes
     // back to the text.
     signal namingDone()
+
+    // Asked for from the keyboard: the name of a new piece for this beat.
+    function startNaming(beat) {
+        namingBeat = beat;
+        naming = true;
+        nameField.text = "";
+        nameField.forceActiveFocus();
+    }
+
+    // The words under the strip, shown for a moment without the pointer:
+    // after a key has moved the piece, they say where it is now.
+    function flash() {
+        flashTimer.restart();
+    }
+
+    Timer {
+        id: flashTimer
+        interval: 1800
+    }
 
     function endNaming() {
         naming = false;

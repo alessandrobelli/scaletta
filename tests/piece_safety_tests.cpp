@@ -1,7 +1,10 @@
 #include <QtTest>
 
 #include <QQmlComponent>
+#include <QQmlContext>
 #include <QQmlEngine>
+#include <QQuickItem>
+#include <QQuickWindow>
 #include <QQuickTextDocument>
 #include <QSettings>
 #include <QStandardPaths>
@@ -58,6 +61,52 @@ class PieceTest : public QObject {
                   u"# Test\n\n## Parts\n- Demo: Three acts\n\n## Pieces\n- Quests: Quests\n\n"
                   "## Checklists\n"_s + checklists);
         }
+    };
+
+    // The whole window on a project, with one quest open on its kind tab.
+    struct Desk {
+        Fixture f;
+        Backend backend;
+        QQmlEngine engine;
+        QScopedPointer<QObject> object;
+        QQuickWindow *window = nullptr;
+        QString quest;
+
+        explicit Desk(const QString &checklists = u"- Senses: sight, sound\n- Ending: Stay, Leave\n"_s)
+            : f(checklists) {
+            quest = f.path(u"Quests/Knock.md"_s);
+            write(quest, u"---\nbeats:\n  - Demo / Setup\n---\nSomeone knocks.\n"_s);
+            write(f.path(u"Quests/Row.md"_s), u"Out past the buoy.\n"_s);
+            backend.vault()->setFolder(f.folder.path());
+            engine.rootContext()->setContextProperty(u"backend"_s, &backend);
+            QQmlComponent component(&engine, QUrl::fromLocalFile(QFINDTESTDATA("../src/Main.qml")));
+            object.reset(component.create());
+            window = qobject_cast<QQuickWindow *>(object.data());
+            if (!window)
+                return;
+            window->resize(1100, 760);
+            window->show();
+            if (!QTest::qWaitForWindowExposed(window))
+                window = nullptr;
+        }
+
+        bool openQuest() {
+            QMetaObject::invokeMethod(window, "openPiece", Q_ARG(QVariant, quest));
+            return QTest::qWaitFor([this] { return backend.pieceMode() && window->property("pieceOpen").toBool(); });
+        }
+
+        static void collect(QQuickItem *item, const QString &name, QList<QQuickItem *> *found) {
+            if (item->objectName() == name && item->isVisible())
+                found->append(item);
+            for (QQuickItem *child : item->childItems())
+                collect(child, name, found);
+        }
+        QList<QQuickItem *> named(const QString &name) const {
+            QList<QQuickItem *> found;
+            collect(window->contentItem(), name, &found);
+            return found;
+        }
+        QObject *focused() const { return window->activeFocusItem(); }
     };
 
 private slots:
@@ -380,6 +429,252 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(external.count(), 1, 2000);
         backend.setPieceList(u"beats"_s, {});
         QCOMPARE(read(quest), u"---\nstatus: done\n---\nOther.\n"_s);
+    }
+
+    // The keys of the strip and the checklists are the writer's to set,
+    // and a key that would be typed, or that is taken, is refused.
+    void theKeysOfAnActionAreTheWritersToSet() {
+        {
+            Backend backend;
+            QCOMPARE(backend.shortcutActions().size(), 8);
+            QCOMPARE(backend.shortcuts().value(u"beatOn"_s).toString(), u"Alt+Right"_s);
+            QCOMPARE(backend.shownKeys(u"Alt+Right"_s), u"Alt+\u2192"_s);
+#ifndef Q_OS_MACOS
+            QCOMPARE(backend.shownKeys(u"Meta+G"_s), u"Super+G"_s);
+#endif
+            QCOMPARE(backend.keysText(Qt::Key_Alt, Qt::AltModifier), QString());
+            QCOMPARE(backend.keysText(Qt::Key_B, Qt::ControlModifier | Qt::AltModifier), u"Ctrl+Alt+B"_s);
+            QSignalSpy changed(&backend, &Backend::shortcutsChanged);
+
+            QVERIFY(backend.setShortcut(u"beatOn"_s, u"Ctrl+Alt+B"_s));
+            QCOMPARE(changed.count(), 1);
+            QCOMPARE(backend.shortcuts().value(u"beatOn"_s).toString(), u"Ctrl+Alt+B"_s);
+
+            // Would be typed; the app's own; another action's.
+            for (const QString &refused : {u"B"_s, u"Shift+B"_s, u"Left"_s, u"Ctrl+S"_s, u"Alt+3"_s, u"F1"_s, u"Alt+Left"_s}) {
+                backend.setStatus(QString());
+                QVERIFY2(!backend.setShortcut(u"pieceOn"_s, refused), qPrintable(refused));
+                QVERIFY2(!backend.status().isEmpty(), qPrintable(refused));
+            }
+            QCOMPARE(backend.shortcuts().value(u"pieceOn"_s).toString(), u"Alt+Down"_s);
+            QVERIFY(!backend.setShortcut(u"nothing"_s, u"Ctrl+Alt+Q"_s));
+            QCOMPARE(changed.count(), 1);
+
+            // Each refusal has its own reason.
+            const QString written = backend.shortcutProblem(u"pieceOn"_s, u"B"_s);
+            const QString texts = backend.shortcutProblem(u"pieceOn"_s, u"Ctrl+C"_s);
+            const QString windows = backend.shortcutProblem(u"pieceOn"_s, u"Ctrl+S"_s);
+            const QString taken = backend.shortcutProblem(u"pieceOn"_s, u"Alt+Left"_s);
+            QCOMPARE(QSet<QString>({written, texts, windows, taken, QString()}).size(), 5);
+            QVERIFY(written.contains(u"B"_s) && texts.contains(u"Ctrl+C"_s));
+            QCOMPARE(backend.shortcutProblem(u"beatBack"_s, u"Alt+Left"_s), QString());
+            QCOMPARE(backend.shortcutHolder(u"Alt+Left"_s), u"beatBack"_s);
+            QCOMPARE(backend.shortcutHolder(u"Ctrl+Alt+Q"_s), QString());
+
+            // Keys a desktop tends to keep can be set, with a word of care.
+            for (const QString &kept : {u"Meta+G"_s, u"Alt+F4"_s, u"Alt+Space"_s, u"Ctrl+Alt+F2"_s, u"Alt+Tab"_s}) {
+                QCOMPARE(backend.shortcutProblem(u"pieceOn"_s, kept), QString());
+                QVERIFY2(!backend.shortcutCaution(kept).isEmpty(), qPrintable(kept));
+            }
+            for (const QString &plain : {u"Alt+N"_s, u"Ctrl+Alt+B"_s, u"F6"_s, u"Alt+Right"_s})
+                QVERIFY2(backend.shortcutCaution(plain).isEmpty(), qPrintable(plain));
+
+            // A function key needs nothing held; no keys at all is allowed.
+            QVERIFY(backend.setShortcut(u"fields"_s, u"F6"_s));
+            QVERIFY(backend.setShortcut(u"structure"_s, QString()));
+            QCOMPARE(backend.shortcuts().value(u"structure"_s).toString(), QString());
+        }
+        {
+            // Kept for the next time the app is started.
+            Backend again;
+            QCOMPARE(again.shortcuts().value(u"beatOn"_s).toString(), u"Ctrl+Alt+B"_s);
+            QCOMPARE(again.shortcuts().value(u"fields"_s).toString(), u"F6"_s);
+            QCOMPARE(again.shortcuts().value(u"structure"_s).toString(), QString());
+            QCOMPARE(again.shortcuts().value(u"beatBack"_s).toString(), u"Alt+Left"_s);
+            again.resetShortcut(u"structure"_s);
+            QCOMPARE(again.shortcuts().value(u"structure"_s).toString(), u"Alt+S"_s);
+        }
+    }
+
+    // Alt+Right and Alt+Left walk the open piece along the strip: beat by
+    // beat, off the structure after the last one, and no further.
+    void aPieceWalksTheStripByKey() {
+        Desk desk;
+        QVERIFY(desk.window);
+        QVERIFY(desk.openQuest());
+        QCOMPARE(desk.backend.pieceList(u"beats"_s), QStringList{u"Demo / Setup"_s});
+
+        QTest::keyClick(desk.window, Qt::Key_Right, Qt::AltModifier);
+        QCOMPARE(desk.backend.pieceList(u"beats"_s), QStringList{u"Demo / Confrontation"_s});
+        QTest::keyClick(desk.window, Qt::Key_Right, Qt::AltModifier);
+        QCOMPARE(desk.backend.pieceList(u"beats"_s), QStringList{u"Demo / Resolution"_s});
+        QTest::keyClick(desk.window, Qt::Key_Right, Qt::AltModifier);
+        QCOMPARE(desk.backend.pieceList(u"beats"_s), QStringList());
+        QTest::keyClick(desk.window, Qt::Key_Right, Qt::AltModifier);
+        QCOMPARE(desk.backend.pieceList(u"beats"_s), QStringList());
+        QTest::keyClick(desk.window, Qt::Key_Left, Qt::AltModifier);
+        QCOMPARE(desk.backend.pieceList(u"beats"_s), QStringList{u"Demo / Resolution"_s});
+        QTest::keyClick(desk.window, Qt::Key_Left, Qt::AltModifier);
+        QTest::keyClick(desk.window, Qt::Key_Left, Qt::AltModifier);
+        QTest::keyClick(desk.window, Qt::Key_Left, Qt::AltModifier);
+        QCOMPARE(desk.backend.pieceList(u"beats"_s), QStringList{u"Demo / Setup"_s});
+        // The text was never typed into.
+        QCOMPARE(desk.backend.documentText(), u"Someone knocks.\n"_s);
+
+        // With the fields showing the piece is plain text: it stays put.
+        QTest::keyClick(desk.window, Qt::Key_F, Qt::AltModifier);
+        QVERIFY(desk.backend.showFields());
+        QTest::keyClick(desk.window, Qt::Key_Right, Qt::AltModifier);
+        QTest::keyClick(desk.window, Qt::Key_F, Qt::AltModifier);
+        QVERIFY(!desk.backend.showFields());
+        QTRY_COMPARE(desk.backend.pieceList(u"beats"_s), QStringList{u"Demo / Setup"_s});
+
+        // Alt+Down goes to the next piece of the kind, and round again.
+        QTest::keyClick(desk.window, Qt::Key_Down, Qt::AltModifier);
+        QTRY_COMPARE(desk.window->property("docTitle").toString(), u"Row"_s);
+        QTest::keyClick(desk.window, Qt::Key_Down, Qt::AltModifier);
+        QTRY_COMPARE(desk.window->property("docTitle").toString(), u"Knock"_s);
+    }
+
+    // Alt+C puts the keyboard on the checklists: arrows walk them, Space
+    // ticks, Escape goes back to the text, and no letter lands in it.
+    void theChecklistsAreTickedByKey() {
+        Desk desk;
+        QVERIFY(desk.window);
+        QVERIFY(desk.openQuest());
+        QObject *editor = desk.window->findChild<QObject *>(u"sourceEditor"_s);
+        QVERIFY(editor);
+        QTRY_COMPARE(desk.focused(), editor);
+
+        QTest::keyClick(desk.window, Qt::Key_C, Qt::AltModifier);
+        QTRY_VERIFY(desk.focused() && desk.focused()->objectName() == u"checklistWalker"_s);
+        QTest::keyClick(desk.window, Qt::Key_Space);
+        QCOMPARE(desk.backend.pieceList(u"senses"_s), QStringList{u"sight"_s});
+        QTest::keyClick(desk.window, Qt::Key_Right);
+        QTest::keyClick(desk.window, Qt::Key_Space);
+        QCOMPARE(desk.backend.pieceList(u"senses"_s), (QStringList{u"sight"_s, u"sound"_s}));
+        QTest::keyClick(desk.window, Qt::Key_Down);
+        QTest::keyClick(desk.window, Qt::Key_Right);
+        QTest::keyClick(desk.window, Qt::Key_Return);
+        QCOMPARE(desk.backend.pieceList(u"ending"_s), QStringList{u"Leave"_s});
+        QTest::keyClick(desk.window, Qt::Key_Left);
+        QTest::keyClick(desk.window, Qt::Key_Left);
+        QTest::keyClick(desk.window, Qt::Key_Space);
+        QCOMPARE(desk.backend.pieceList(u"senses"_s), QStringList{u"sight"_s});
+        QTest::keyClick(desk.window, Qt::Key_X);
+        QTest::keyClick(desk.window, Qt::Key_Escape);
+        QTRY_COMPARE(desk.focused(), editor);
+        QCOMPARE(desk.backend.documentText(), u"Someone knocks.\n"_s);
+    }
+
+    // In the settings a key is set by pressing it. While the field waits,
+    // the press is the field's: not the window's shortcut, not Escape's
+    // way out of the page.
+    void aKeyIsSetInTheSettings() {
+        Desk desk;
+        QVERIFY(desk.window);
+        QMetaObject::invokeMethod(desk.window, "showPage", Q_ARG(QVariant, u"settings"_s));
+        QTRY_COMPARE(desk.named(u"keyField"_s).size(), 8);
+        QQuickItem *field = desk.named(u"keyField"_s).at(0);
+        const auto listen = [&] {
+            field->forceActiveFocus();
+            QTest::keyClick(desk.window, Qt::Key_Return);
+            return field->property("listening").toBool();
+        };
+        const auto keys = [&] { return desk.backend.shortcuts().value(u"beatBack"_s).toString(); };
+
+        QVERIFY(listen());
+        QTest::keyClick(desk.window, Qt::Key_B, Qt::ControlModifier | Qt::AltModifier);
+        QCOMPARE(keys(), u"Ctrl+Alt+B"_s);
+        QVERIFY(!field->property("listening").toBool());
+        QTRY_COMPARE(desk.named(u"keyReset"_s).size(), 1);
+
+        // Refused, each with its reason: a letter, the app's own key,
+        // another action's key.
+        for (const auto &[key, held] : {std::pair{Qt::Key_A, Qt::KeyboardModifiers(Qt::NoModifier)},
+                                        std::pair{Qt::Key_S, Qt::KeyboardModifiers(Qt::ControlModifier)},
+                                        std::pair{Qt::Key_Right, Qt::KeyboardModifiers(Qt::AltModifier)}}) {
+            desk.backend.setStatus(QString());
+            QVERIFY(listen());
+            // Waiting again clears what was said about the last press.
+            QCOMPARE(field->property("warning").toString(), QString());
+            QTest::keyClick(desk.window, key, held);
+            QCOMPARE(keys(), u"Ctrl+Alt+B"_s);
+            QVERIFY(!desk.backend.status().isEmpty());
+            // And said under the row itself, not only in the status line.
+            QVERIFY(field->property("refused").toBool());
+            QCOMPARE(field->property("warning").toString(), desk.backend.status());
+            QTRY_COMPARE(desk.named(u"keyWarning"_s).size(), 1);
+            QCOMPARE(desk.named(u"keyWarning"_s).at(0)->property("text").toString(), desk.backend.status());
+        }
+        // The action that has the key is named.
+        QVERIFY(field->property("warning").toString().contains(u"Piece Forward One Beat"_s));
+
+        // A key the desktop may keep is taken, with a word of care.
+        QVERIFY(listen());
+        QTest::keyClick(desk.window, Qt::Key_G, Qt::MetaModifier);
+        QCOMPARE(keys(), u"Meta+G"_s);
+        QVERIFY(!field->property("refused").toBool());
+        QVERIFY(!field->property("warning").toString().isEmpty());
+        QCOMPARE(desk.named(u"keyWarning"_s).size(), 1);
+        QVERIFY(listen());
+        QTest::keyClick(desk.window, Qt::Key_B, Qt::ControlModifier | Qt::AltModifier);
+        QCOMPARE(keys(), u"Ctrl+Alt+B"_s);
+        QCOMPARE(desk.named(u"keyWarning"_s).size(), 0);
+
+        QVERIFY(listen());
+        QTest::keyClick(desk.window, Qt::Key_Escape);
+        QVERIFY(!field->property("listening").toBool());
+        QCOMPARE(desk.window->property("page").toString(), u"settings"_s);
+        QCOMPARE(keys(), u"Ctrl+Alt+B"_s);
+
+        QVERIFY(listen());
+        QTest::keyClick(desk.window, Qt::Key_Backspace);
+        QCOMPARE(keys(), QString());
+
+        QMetaObject::invokeMethod(desk.named(u"keyReset"_s).at(0), "clicked");
+        QCOMPARE(keys(), u"Alt+Left"_s);
+        QCOMPARE(desk.named(u"keyReset"_s).size(), 0);
+    }
+
+    // Alt+N asks for the name of a new piece on the open piece's beat, and
+    // Alt+S opens the list of structures; neither needs the pointer.
+    void aNewPieceAndTheStructuresByKey() {
+        Desk desk;
+        QVERIFY(desk.window);
+        QVERIFY(desk.openQuest());
+        QTest::keyClick(desk.window, Qt::Key_Right, Qt::AltModifier);
+
+        QTest::keyClick(desk.window, Qt::Key_N, Qt::AltModifier);
+        QTRY_VERIFY(desk.focused() && desk.focused()->objectName() == u"stripNewName"_s);
+        for (const char letter : {'T', 'i', 'd', 'e'})
+            QTest::keyClick(desk.window, letter);
+        QTest::keyClick(desk.window, Qt::Key_Return);
+        QTRY_COMPARE(desk.window->property("docTitle").toString(), u"Tide"_s);
+        QTRY_COMPARE(desk.backend.pieceList(u"beats"_s), QStringList{u"Demo / Confrontation"_s});
+        QVERIFY(QFileInfo::exists(desk.f.path(u"Quests/Tide.md"_s)));
+        QObject *editor = desk.window->findChild<QObject *>(u"sourceEditor"_s);
+        QTRY_COMPARE(desk.focused(), editor);
+
+        QObject *picker = desk.window->findChild<QObject *>(u"structurePicker"_s);
+        QVERIFY(picker);
+        QTest::keyClick(desk.window, Qt::Key_S, Qt::AltModifier);
+        QTRY_VERIFY(picker->property("opened").toBool());
+        // While a list is open the other keys wait.
+        QTest::keyClick(desk.window, Qt::Key_Right, Qt::AltModifier);
+        QCOMPARE(desk.backend.pieceList(u"beats"_s), QStringList{u"Demo / Confrontation"_s});
+        QTest::keyClick(desk.window, Qt::Key_Escape);
+        QTRY_VERIFY(!picker->property("visible").toBool());
+
+        // On plain writing there is no strip: the keys do nothing, and
+        // are not typed either.
+        QMetaObject::invokeMethod(desk.window, "showWrite");
+        QTRY_COMPARE(desk.window->property("kindTab").toInt(), -1);
+        const QString before = desk.backend.documentText();
+        QTest::keyClick(desk.window, Qt::Key_N, Qt::AltModifier);
+        QTest::keyClick(desk.window, Qt::Key_C, Qt::AltModifier);
+        QCOMPARE(desk.backend.documentText(), before);
+        QVERIFY(!desk.focused() || desk.focused()->objectName() != u"stripNewName"_s);
     }
 };
 

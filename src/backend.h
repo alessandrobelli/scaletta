@@ -55,6 +55,9 @@ class Backend : public QObject {
     Q_PROPERTY(bool showFields READ showFields WRITE setShowFields NOTIFY showFieldsChanged)
     // The colour of the structure strip and of the structure chart.
     Q_PROPERTY(QString stripColor READ stripColor WRITE setStripColor NOTIFY stripColorChanged)
+    // The keys of the actions a writer sets in Settings: action to keys,
+    // as text ("Alt+Left"), empty for an action left without any.
+    Q_PROPERTY(QVariantMap shortcuts READ shortcuts NOTIFY shortcutsChanged)
     // Whether the first-run guide has been seen through or dismissed.
     Q_PROPERTY(bool welcomed READ welcomed WRITE setWelcomed NOTIFY welcomedChanged)
 
@@ -70,6 +73,30 @@ public:
     bool showFields() const { return m_showFields; }
     void setShowFields(bool show);
     QString stripColor() const { return m_stripColor; }
+    QVariantMap shortcuts() const { return m_shortcuts; }
+    // The actions that have keys to set, in the order they are listed.
+    Q_INVOKABLE QStringList shortcutActions() const;
+    Q_INVOKABLE QString defaultShortcut(const QString &action) const;
+    // The keys of one key press as text; empty while only Ctrl, Alt or
+    // Shift is down, which is not a whole press yet.
+    Q_INVOKABLE QString keysText(int key, int modifiers) const;
+    // Keys as they are shown: "Alt+←".
+    Q_INVOKABLE QString shownKeys(const QString &keys) const;
+    // Why these keys cannot be the action's, in words: they are for
+    // writing, or something already has them. Empty when they can be.
+    Q_INVOKABLE QString shortcutProblem(const QString &action, const QString &keys) const;
+    // The action that has these keys now, empty when none has.
+    Q_INVOKABLE QString shortcutHolder(const QString &keys) const;
+    // A word of care about keys that can be set but may never arrive,
+    // because desktops tend to keep them. Empty for most keys.
+    Q_INVOKABLE QString shortcutCaution(const QString &keys) const;
+    // Gives an action its keys, or none when `keys` is empty. False, with
+    // the reason of shortcutProblem in the status line, when it cannot.
+    Q_INVOKABLE bool setShortcut(const QString &action, const QString &keys);
+    Q_INVOKABLE void resetShortcut(const QString &action);
+    // The keys the app keeps for itself, for the test that holds this
+    // list against the window's own shortcuts.
+    static QStringList reservedKeys();
     void setStripColor(const QString &color);
     bool welcomed() const;
     void setWelcomed(bool welcomed);
@@ -174,6 +201,7 @@ signals:
     void pieceChanged();
     void showFieldsChanged();
     void stripColorChanged();
+    void shortcutsChanged();
     void welcomedChanged();
     void saveFailed();
     void openDialogRequested();
@@ -296,6 +324,7 @@ private:
     QString m_structureName;
     QStringList m_structureBeats;
     QString m_stripColor;
+    QVariantMap m_shortcuts;
     QFileSystemWatcher m_themeWatcher;
     QTimer m_themeReloadTimer;
 };

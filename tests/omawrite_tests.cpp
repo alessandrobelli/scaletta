@@ -3500,6 +3500,39 @@ private slots:
         QCOMPARE(QGuiApplication::layoutDirection(), Qt::LeftToRight);
     }
 
+    void theWindowsOwnKeysCannotBeGivenAway() {
+        // The settings let the writer choose keys for some actions. Every
+        // key the window uses itself is on the list of those refused, so
+        // one added to Main.qml and not to that list fails here.
+        QFile file(sourceFolder() + QStringLiteral("/Main.qml"));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QString source = withoutComments(QString::fromUtf8(file.readAll()), false);
+        static const QRegularExpression lines(QStringLiteral("\\bsequences?\\s*:\\s*([^\\n]*)"));
+        static const QRegularExpression quoted(QStringLiteral("\"([^\"]+)\""));
+        const QStringList reserved = Backend::reservedKeys();
+        QStringList found;
+        QStringList missing;
+        for (auto line = lines.globalMatch(source); line.hasNext();) {
+            const QString value = line.next().captured(1);
+            // Built from a number or from the settings: not a key by itself.
+            if (value.contains(QLatin1String("\" +")) || value.contains(QLatin1String("backend.")))
+                continue;
+            for (auto key = quoted.globalMatch(value); key.hasNext();) {
+                const QString keys = QKeySequence(key.next().captured(1), QKeySequence::PortableText)
+                                         .toString(QKeySequence::PortableText);
+                found.append(keys);
+                if (!reserved.contains(keys))
+                    missing.append(keys);
+            }
+        }
+        QVERIFY2(found.size() > 20, qPrintable(found.join(QLatin1String(", "))));
+        QVERIFY2(missing.isEmpty(), qPrintable(missing.join(QLatin1String(", "))));
+        for (int digit = 1; digit <= 9; ++digit) {
+            QVERIFY(reserved.contains(QStringLiteral("Ctrl+%1").arg(digit)));
+            QVERIFY(reserved.contains(QStringLiteral("Alt+%1").arg(digit)));
+        }
+    }
+
     void englishCatalogMatchesTheSources() {
         // en.json is what translators work from: every text the sources
         // translate is in it, as itself or, when a count is passed, as its

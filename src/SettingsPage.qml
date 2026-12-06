@@ -31,6 +31,26 @@ Flickable {
     readonly property var lists: { revision; return project.checklists; }
     readonly property int nameWidth: Math.min(app.scaledSize(190), Math.round(app.editorWidth * 0.3))
     readonly property int valueSize: Math.round(app.editorFontPixelSize * 0.85)
+    // For a refusal that must be seen where it happened.
+    readonly property color warnColor: app.darkMode ? "#FF8A75" : "#C4321C"
+
+    // Brings something that has just appeared at the foot of the window
+    // into view, clear of the line of status under it.
+    function reveal(item) {
+        Qt.callLater(function() {
+            var bottom = item.mapToItem(settings.contentItem, 0, item.height).y + settings.app.scaledSize(44);
+            if (bottom > settings.contentY + settings.height)
+                settings.contentY = Math.min(settings.contentHeight - settings.height, bottom - settings.height);
+        });
+    }
+
+    function actionName(id) {
+        for (var i = 0; i < app.keyActions.length; ++i) {
+            if (app.keyActions[i].id === id)
+                return app.keyActions[i].desc;
+        }
+        return id;
+    }
 
     contentWidth: width
     contentHeight: page.y + page.height + app.scaledSize(80)
@@ -144,6 +164,103 @@ Flickable {
             color: settings.app.mutedColor
             opacity: 0.6
             font: field.font
+        }
+    }
+
+    // The keys of one action. Pressed, it waits for the next key press and
+    // takes that; the backend says why when it cannot.
+    component KeyField: Item {
+        id: keyField
+        property string action
+        readonly property string keys: backend.shortcuts[action] || ""
+        property bool listening: false
+        // What came of the last press when it needs saying: why the keys
+        // were refused, or a word of care about keys that were taken.
+        property string warning: ""
+        property bool refused: false
+        onListeningChanged: if (listening) warning = ""
+        onKeysChanged: warning = ""
+
+        function take(pressed) {
+            var shown = backend.shownKeys(pressed);
+            var holder = backend.shortcutHolder(pressed);
+            var why = holder.length > 0 && holder !== action
+                ? qsTr("%1 is already the key for “%2”. Change that one first.").arg(shown).arg(settings.actionName(holder))
+                : backend.shortcutProblem(action, pressed);
+            if (why.length > 0) {
+                refused = true;
+                warning = why;
+                backend.setStatus(why);
+                return;
+            }
+            backend.setShortcut(action, pressed);
+            refused = false;
+            warning = backend.shortcutCaution(pressed);
+        }
+
+        objectName: "keyField"
+        activeFocusOnTab: true
+        anchors.verticalCenter: parent ? parent.verticalCenter : undefined
+        implicitWidth: keyWord.implicitWidth + settings.app.scaledSize(12)
+        implicitHeight: keyWord.implicitHeight + settings.app.scaledSize(6)
+        width: implicitWidth
+        height: implicitHeight
+        onActiveFocusChanged: if (!activeFocus) listening = false
+
+        Rectangle {
+            anchors.fill: parent
+            radius: settings.app.scaledSize(4)
+            color: settings.app.panelColor
+            visible: keyHover.hovered || keyField.activeFocus
+        }
+        Text {
+            id: keyWord
+            anchors.centerIn: parent
+            text: keyField.listening ? qsTr("press the keys…")
+                : keyField.keys.length > 0 ? backend.shownKeys(keyField.keys) : qsTr("none")
+            color: keyField.listening || keyField.keys.length === 0 ? settings.app.mutedColor : settings.app.textColor
+            font.family: backend.editorFont
+            font.pixelSize: settings.valueSize
+        }
+        HoverHandler { id: keyHover; cursorShape: Qt.PointingHandCursor }
+        TapHandler {
+            onTapped: {
+                keyField.forceActiveFocus();
+                keyField.listening = true;
+            }
+        }
+        // While it waits, every press is its own: not the window's
+        // shortcut, and not Escape's way out of the page.
+        Keys.onShortcutOverride: function(event) {
+            if (keyField.listening)
+                event.accepted = true;
+        }
+        Keys.onPressed: function(event) {
+            if (!keyField.listening) {
+                if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
+                    keyField.listening = true;
+                    event.accepted = true;
+                }
+                return;
+            }
+            event.accepted = true;
+            var plain = !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier));
+            if (event.key === Qt.Key_Escape && plain) {
+                keyField.listening = false;
+                return;
+            }
+            if ((event.key === Qt.Key_Backspace || event.key === Qt.Key_Delete) && plain) {
+                backend.setShortcut(keyField.action, "");
+                keyField.listening = false;
+                keyField.warning = "";
+                return;
+            }
+            var pressed = backend.keysText(event.key, event.modifiers);
+            // Ctrl or Alt on its way down: the press is not whole yet.
+            if (pressed.length === 0)
+                return;
+            keyField.listening = false;
+            keyField.take(pressed);
         }
     }
 
@@ -501,6 +618,67 @@ Flickable {
                             text: swatch.modelData.name
                         }
                     }
+                }
+            }
+        }
+
+        Heading {
+            visible: settings.project.enabled
+            text: qsTr("Shortcuts")
+        }
+        Help {
+            visible: settings.project.enabled
+            text: qsTr("Keys for the strip and the checklists while you write a piece. Press an action's keys, then the new ones. Backspace leaves the action without keys, Escape keeps the ones it had.")
+        }
+        Repeater {
+            model: settings.project.enabled ? settings.app.keyActions : []
+
+            Column {
+                id: keyRow
+                required property var modelData
+                readonly property bool changed: (backend.shortcuts[modelData.id] || "") !== backend.defaultShortcut(modelData.id)
+                width: page.width
+
+                Line {
+                    removable: false
+
+                    Caption {
+                        width: settings.app.scaledSize(250)
+                        text: keyRow.modelData.desc
+                        elide: Text.ElideRight
+                    }
+                    KeyField {
+                        id: keyOf
+                        action: keyRow.modelData.id
+                    }
+                    WordButton {
+                        app: settings.app
+                        objectName: "keyReset"
+                        anchors.verticalCenter: parent.verticalCenter
+                        visible: keyRow.changed
+                        text: qsTr("reset")
+                        pixelSize: 11
+                        onClicked: {
+                            keyOf.warning = "";
+                            backend.resetShortcut(keyRow.modelData.id);
+                        }
+                    }
+                }
+                // Said under the row it is about, where the eye is, and
+                // kept until the keys are tried again.
+                Text {
+                    objectName: "keyWarning"
+                    visible: keyOf.warning.length > 0
+                    x: settings.app.scaledSize(250) + settings.app.scaledSize(16)
+                    width: page.width - x
+                    bottomPadding: settings.app.scaledSize(8)
+                    wrapMode: Text.Wrap
+                    text: keyOf.warning
+                    onTextChanged: if (text.length > 0) settings.reveal(this)
+                    color: keyOf.refused ? settings.warnColor : settings.app.mutedColor
+                    font.family: "IBM Plex Mono"
+                    font.pixelSize: settings.app.scaledSize(12)
+                    lineHeight: 1.25
                 }
             }
         }

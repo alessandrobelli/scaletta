@@ -2,6 +2,7 @@
 
 #include <QClipboard>
 #include <QtConcurrent/QtConcurrentRun>
+#include <QKeySequence>
 #include <QColor>
 #include <QCoreApplication>
 #include <QDir>
@@ -62,6 +63,29 @@ constexpr int textZoomStepCount = int(std::size(textZoomSteps));
 
 const QString editorFontSetting = QStringLiteral("editor/font");
 const QString stripColorSetting = QStringLiteral("style/stripColor");
+const QString shortcutsGroup = QStringLiteral("shortcuts/");
+
+// The actions whose keys are the writer's to set, and the keys they have
+// until then.
+struct KeyAction {
+    const char *id;
+    const char *keys;
+};
+const KeyAction keyActions[] = {
+    {"beatBack", "Alt+Left"},
+    {"beatOn", "Alt+Right"},
+    {"pieceBack", "Alt+Up"},
+    {"pieceOn", "Alt+Down"},
+    {"newPiece", "Alt+N"},
+    {"checklists", "Alt+C"},
+    {"structure", "Alt+S"},
+    {"fields", "Alt+F"},
+};
+
+// One spelling for a key combination, however it was written or pressed.
+QString portableKeys(const QString &keys) {
+    return QKeySequence(keys, QKeySequence::PortableText).toString(QKeySequence::PortableText);
+}
 const QString defaultStripColor = QStringLiteral("#00A2FF");
 const QString welcomedSetting = QStringLiteral("guide/welcomed");
 
@@ -255,6 +279,16 @@ Backend::Backend(QObject *parent)
     // Renaming a part or a checklist rewrites the pieces, the open one too.
     connect(m_project, &Project::changed, this, &Backend::adoptProjectRewrite);
 
+    {
+        const QSettings saved;
+        for (const KeyAction &action : keyActions) {
+            const QString id = QString::fromLatin1(action.id);
+            // Saved empty is an action left without keys on purpose.
+            m_shortcuts.insert(id, saved.contains(shortcutsGroup + id)
+                                       ? portableKeys(saved.value(shortcutsGroup + id).toString())
+                                       : QString::fromLatin1(action.keys));
+        }
+    }
     const QColor savedStrip(QSettings().value(stripColorSetting).toString());
     m_stripColor = savedStrip.isValid() ? savedStrip.name().toUpper() : defaultStripColor;
 
@@ -1387,6 +1421,199 @@ void Backend::setStripColor(const QString &color) {
     m_stripColor = parsed.name().toUpper();
     QSettings().setValue(stripColorSetting, m_stripColor);
     emit stripColorChanged();
+}
+
+QStringList Backend::shortcutActions() const {
+    QStringList ids;
+    for (const KeyAction &action : keyActions)
+        ids.append(QString::fromLatin1(action.id));
+    return ids;
+}
+
+QString Backend::defaultShortcut(const QString &action) const {
+    for (const KeyAction &known : keyActions) {
+        if (action == QLatin1String(known.id))
+            return QString::fromLatin1(known.keys);
+    }
+    return {};
+}
+
+QString Backend::keysText(int key, int modifiers) const {
+    switch (key) {
+    case 0:
+    case Qt::Key_unknown:
+    case Qt::Key_Shift:
+    case Qt::Key_Control:
+    case Qt::Key_Alt:
+    case Qt::Key_AltGr:
+    case Qt::Key_Meta:
+    case Qt::Key_Super_L:
+    case Qt::Key_Super_R:
+    case Qt::Key_Hyper_L:
+    case Qt::Key_Hyper_R:
+    case Qt::Key_CapsLock:
+    case Qt::Key_NumLock:
+    case Qt::Key_ScrollLock:
+        return {};
+    default:
+        break;
+    }
+    const Qt::KeyboardModifiers held = Qt::KeyboardModifiers(modifiers)
+        & (Qt::ShiftModifier | Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier);
+    return QKeySequence(QKeyCombination(held, Qt::Key(key))).toString(QKeySequence::PortableText);
+}
+
+QString Backend::shownKeys(const QString &keys) const {
+    QString shown = QKeySequence(keys, QKeySequence::PortableText).toString(QKeySequence::NativeText);
+#ifndef Q_OS_MACOS
+    // By the name on the key and in the list of shortcuts.
+    shown.replace(QLatin1String("Meta+"), QLatin1String("Super+"));
+#endif
+    // The arrow keys by their sign, as they are on the keyboard.
+    static const std::pair<QLatin1String, QChar> arrows[] = {
+        {QLatin1String("Left"), QChar(0x2190)},
+        {QLatin1String("Up"), QChar(0x2191)},
+        {QLatin1String("Right"), QChar(0x2192)},
+        {QLatin1String("Down"), QChar(0x2193)},
+    };
+    for (const auto &[name, sign] : arrows) {
+        if (shown == name || shown.endsWith(QLatin1Char('+') + name)) {
+            shown.chop(name.size());
+            shown.append(sign);
+            break;
+        }
+    }
+    return shown;
+}
+
+namespace {
+// The window's own shortcuts.
+QStringList windowKeys() {
+    static const QStringList keys = [] {
+        QStringList list = {
+            "Ctrl+S", "Ctrl+Shift+S", "Ctrl+O", "Ctrl+Shift+O", "Ctrl+N", "Ctrl+P", "Ctrl+T", "Ctrl+W",
+            "Ctrl+Tab", "Ctrl+PgDown", "Ctrl+Shift+Tab", "Ctrl+Backtab", "Ctrl+Shift+Backtab", "Ctrl+PgUp",
+            "Escape", "Ctrl+Z", "Ctrl+Shift+Z", "Ctrl+Y", "Ctrl+F", "Ctrl+H", "Ctrl+G",
+            "Ctrl+B", "Ctrl+I", "Ctrl+Shift+X", "Ctrl+K", "Ctrl+Shift+C",
+            "Ctrl+=", "Ctrl++", "Ctrl+-", "Ctrl+0", "Ctrl+?", "Ctrl+/", "F1", "Meta+F", "F11",
+        };
+        for (int digit = 1; digit <= 9; ++digit) {
+            list.append(QStringLiteral("Ctrl+%1").arg(digit));
+            list.append(QStringLiteral("Alt+%1").arg(digit));
+        }
+        for (QString &key : list)
+            key = portableKeys(key);
+        return list;
+    }();
+    return keys;
+}
+
+// What a text does with the keyboard beyond typing: the clipboard, and
+// moving, selecting and deleting by word or to an end.
+QStringList textKeys() {
+    static const QStringList keys = [] {
+        QStringList list = {
+            "Ctrl+A", "Ctrl+C", "Ctrl+V", "Ctrl+X", "Ctrl+Shift+V", "Ctrl+Insert", "Shift+Insert", "Shift+Delete",
+            "Ctrl+Left", "Ctrl+Right", "Ctrl+Up", "Ctrl+Down",
+            "Ctrl+Shift+Left", "Ctrl+Shift+Right", "Ctrl+Shift+Up", "Ctrl+Shift+Down",
+            "Ctrl+Home", "Ctrl+End", "Ctrl+Shift+Home", "Ctrl+Shift+End",
+            "Ctrl+Backspace", "Ctrl+Delete", "Ctrl+Return", "Ctrl+Enter",
+        };
+        for (QString &key : list)
+            key = portableKeys(key);
+        return list;
+    }();
+    return keys;
+}
+} // namespace
+
+QStringList Backend::reservedKeys() {
+    return windowKeys() + textKeys();
+}
+
+QString Backend::shortcutHolder(const QString &keys) const {
+    const QString wanted = portableKeys(keys);
+    if (wanted.isEmpty())
+        return {};
+    for (auto held = m_shortcuts.constBegin(); held != m_shortcuts.constEnd(); ++held) {
+        if (held.value().toString() == wanted)
+            return held.key();
+    }
+    return {};
+}
+
+QString Backend::shortcutProblem(const QString &action, const QString &keys) const {
+    if (keys.trimmed().isEmpty())
+        return {};
+    const QKeySequence sequence(keys, QKeySequence::PortableText);
+    if (sequence.count() != 1 || sequence[0].key() == Qt::Key_unknown)
+        return tr("That is not one key press.");
+    const QString wanted = sequence.toString(QKeySequence::PortableText);
+    const QString shown = shownKeys(wanted);
+    const Qt::KeyboardModifiers held = sequence[0].keyboardModifiers();
+    const Qt::Key key = sequence[0].key();
+    const bool functionKey = key >= Qt::Key_F1 && key <= Qt::Key_F35;
+    // A bare key, or one with Shift alone, is a letter to write or a move
+    // of the caret: as a shortcut it could no longer be written.
+    if (!functionKey && !(held & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier)))
+        return tr("%1 is a key for writing or for moving in the text, and could no longer be used for that. Hold Ctrl or Alt with it, or use a function key.").arg(shown);
+    if (textKeys().contains(wanted))
+        return tr("%1 belongs to the text: copying, pasting, selecting or moving by word. It stays as it is.").arg(shown);
+    if (windowKeys().contains(wanted))
+        return tr("%1 is already one of Scaletta's own shortcuts. F1 lists them.").arg(shown);
+    const QString holder = shortcutHolder(wanted);
+    if (!holder.isEmpty() && holder != action)
+        return tr("%1 is already the key of another action here. Change that one first.").arg(shown);
+    return {};
+}
+
+QString Backend::shortcutCaution(const QString &keys) const {
+    const QKeySequence sequence(keys, QKeySequence::PortableText);
+    if (sequence.count() != 1)
+        return {};
+    const Qt::KeyboardModifiers held = sequence[0].keyboardModifiers();
+    const Qt::Key key = sequence[0].key();
+    const bool control = held & Qt::ControlModifier;
+    const bool alt = held & Qt::AltModifier;
+    const bool functionKey = key >= Qt::Key_F1 && key <= Qt::Key_F12;
+    // Super is the desktop's on most systems; so are the keys that switch
+    // windows, close them, open a menu or change console.
+    const bool desktops = (held & Qt::MetaModifier)
+        || key == Qt::Key_Print
+        || (alt && !control && (key == Qt::Key_Tab || key == Qt::Key_Backtab || key == Qt::Key_F4
+                                || key == Qt::Key_Space || key == Qt::Key_Escape))
+        || (control && !alt && key == Qt::Key_Escape)
+        || (control && alt && (functionKey || key == Qt::Key_Delete || key == Qt::Key_Backspace));
+    if (!desktops)
+        return {};
+    return tr("%1 is set. Desktops often keep keys like this for themselves: if it does nothing here, choose another.")
+        .arg(shownKeys(sequence.toString(QKeySequence::PortableText)));
+}
+
+bool Backend::setShortcut(const QString &action, const QString &keys) {
+    if (!m_shortcuts.contains(action))
+        return false;
+    const QString problem = shortcutProblem(action, keys);
+    if (!problem.isEmpty()) {
+        setStatus(problem);
+        return false;
+    }
+    const QString wanted = keys.trimmed().isEmpty() ? QString() : portableKeys(keys);
+    if (m_shortcuts.value(action).toString() == wanted)
+        return true;
+    m_shortcuts.insert(action, wanted);
+    QSettings settings;
+    // Back on the keys it came with: nothing to keep.
+    if (wanted == defaultShortcut(action))
+        settings.remove(shortcutsGroup + action);
+    else
+        settings.setValue(shortcutsGroup + action, wanted);
+    emit shortcutsChanged();
+    return true;
+}
+
+void Backend::resetShortcut(const QString &action) {
+    setShortcut(action, defaultShortcut(action));
 }
 
 bool Backend::welcomed() const {

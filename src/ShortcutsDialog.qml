@@ -15,6 +15,19 @@ Dialog {
     property bool notesEnabled: false
     property int containerWidth: 1280
     property int containerHeight: 820
+    // The keys set in the settings, listed after the views they act in.
+    property var extra: []
+    readonly property var listed: {
+        var rows = [];
+        for (var i = 0; i < shortcuts.length; ++i) {
+            if (shortcuts[i].notes && !notesEnabled)
+                continue;
+            rows.push(shortcuts[i]);
+            if (shortcuts[i].last)
+                rows = rows.concat(extra);
+        }
+        return rows;
+    }
     readonly property var shortcuts: [
         { key: "Ctrl+S", desc: qsTr("Save") },
         { key: "Ctrl+Shift+S", desc: qsTr("Save As") },
@@ -28,7 +41,7 @@ Dialog {
         { key: "Ctrl+Shift+Tab / Ctrl+PgUp", desc: qsTr("Previous Tab"), notes: true },
         { key: "Ctrl+1 … Ctrl+9", desc: qsTr("Go to Tab"), notes: true },
         { key: "Alt+1 … Alt+9", desc: qsTr("Go to View") },
-        { key: "Escape", desc: qsTr("Back to the Text") },
+        { key: "Escape", desc: qsTr("Back to the Text"), last: true },
         { key: "Ctrl+Z", desc: qsTr("Undo") },
         { key: "Ctrl+Shift+Z / Ctrl+Y", desc: qsTr("Redo") },
         { key: "F11 / Super+F", desc: qsTr("Fullscreen") },
@@ -112,7 +125,7 @@ Dialog {
             rowSpacing: 10
 
             Repeater {
-                model: root.shortcuts.filter(function(entry) { return !entry.notes || root.notesEnabled; })
+                model: root.listed
                 RowLayout {
                     Layout.fillWidth: true
                     Layout.preferredWidth: (shortcutsGrid.width

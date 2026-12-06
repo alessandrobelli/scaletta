@@ -234,6 +234,84 @@ ApplicationWindow {
     }
 
     // A kind's tab opens the piece that was last open in it, or its first.
+    // What the writer can do to a piece without leaving the keyboard. The
+    // keys are theirs to set, in the settings.
+    readonly property var keyActions: [
+        { id: "beatBack", desc: qsTr("Piece Back One Beat") },
+        { id: "beatOn", desc: qsTr("Piece Forward One Beat") },
+        { id: "pieceBack", desc: qsTr("Previous Piece") },
+        { id: "pieceOn", desc: qsTr("Next Piece") },
+        { id: "newPiece", desc: qsTr("New Piece on This Beat") },
+        { id: "checklists", desc: qsTr("Go to the Checklists") },
+        { id: "structure", desc: qsTr("Choose the Structure") },
+        { id: "fields", desc: qsTr("Show or Hide the Fields") }
+    ]
+    readonly property bool popupOpen: unsavedChangesDialog.opened || externalChangeDialog.opened
+        || shortcutsDialog.opened || fontPicker.opened || structurePicker.opened || noteSwitcher.opened
+
+    function runKeyAction(id) {
+        // These are for the kind tabs, where the strip is.
+        if (!pieceView || popupOpen)
+            return;
+        if (id === "structure")
+            pickStructure(shownPart);
+        else if (id === "newPiece")
+            structureStrip.startNaming(Math.max(-1, structureStrip.shownBeat));
+        else if (id === "pieceBack" || id === "pieceOn")
+            stepPiece(id === "pieceOn" ? 1 : -1);
+        else if (!pieceOpen)
+            return;
+        else if (id === "fields")
+            backend.showFields = !backend.showFields;
+        else if (!backend.pieceMode)
+            backend.setStatus(qsTr("Hide the fields first: with them showing the piece is plain text."));
+        else if (id === "beatBack" || id === "beatOn")
+            stepBeat(id === "beatOn" ? 1 : -1);
+        else if (id === "checklists")
+            walkChecklists();
+    }
+
+    // The strip is a line of beats with the bin at its end, and the piece
+    // walks along it: on from the last beat is off the structure.
+    function stepBeat(step) {
+        var count = structureStrip.beats.length;
+        if (count === 0)
+            return;
+        var beat = structureStrip.shownBeat;
+        var at = beat < 0 || beat >= count ? count : beat;
+        var to = at + step;
+        if (to >= 0 && to <= count)
+            movePiece(to === count ? -1 : to);
+        // Shown either way: where the piece is now, or that it is at an end.
+        structureStrip.flash();
+    }
+
+    function stepPiece(step) {
+        var list = project.pieces(kindTab, shownPart);
+        if (list.length === 0)
+            return;
+        var at = -1;
+        for (var i = 0; i < list.length; ++i) {
+            if (list[i].path === docPath)
+                at = i;
+        }
+        if (at >= 0 && list.length === 1)
+            return;
+        var to = at < 0 ? (step > 0 ? 0 : list.length - 1) : (at + step + list.length) % list.length;
+        openPiece(list[to].path);
+    }
+
+    function walkChecklists() {
+        if (project.checklists.length === 0) {
+            backend.setStatus(qsTr("No checklists yet. Add one in Settings."));
+            return;
+        }
+        // They are under the title, which may have scrolled away.
+        editorFlick.contentY = editorFlick.originY - editorFlick.topMargin;
+        if (pieceHeader.walk())
+            backend.setStatus(qsTr("Arrows walk the checklists, Space ticks, Escape goes back to the text."));
+    }
+
     function showKind(kind) {
         showPage("doc");
         if (docKind === kind) {
@@ -838,6 +916,17 @@ ApplicationWindow {
         }
     }
 
+    // The writer's own keys. Taken on every page, as the Alt digits are,
+    // so that a letter held with Alt is never typed into a text instead.
+    Instantiator {
+        model: win.keyActions
+        delegate: Shortcut {
+            required property var modelData
+            sequence: backend.shortcuts[modelData.id] || ""
+            onActivated: win.runKeyAction(modelData.id)
+        }
+    }
+
     // Esc leaves the dashboard or the settings for the text.
     Shortcut {
         sequence: "Escape"
@@ -1033,6 +1122,15 @@ ApplicationWindow {
     ShortcutsDialog {
         id: shortcutsDialog
         notesEnabled: win.vault.enabled
+        extra: {
+            var rows = [];
+            for (var i = 0; win.project.enabled && i < win.keyActions.length; ++i) {
+                var keys = backend.shortcuts[win.keyActions[i].id] || "";
+                if (keys.length > 0)
+                    rows.push({ key: backend.shownKeys(keys), desc: win.keyActions[i].desc });
+            }
+            return rows;
+        }
         darkMode: win.darkMode
         textScale: win.textScale
         textColor: win.textColor
@@ -1291,6 +1389,7 @@ ApplicationWindow {
                 width: editor.width
                 height: implicitHeight
                 title: win.docTitle
+                onWalked: editor.forceActiveFocus()
             }
 
             TextEdit {
